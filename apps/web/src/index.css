@@ -322,6 +322,10 @@ html[data-desktop-backdrop="all"] [data-split-view] > [data-page-surface] {
   --color-destructive-foreground: var(--destructive-foreground);
   --color-ring: var(--ring);
   --color-input: var(--contrast-input);
+  /* A control's outline (border-control-border) and the opaque surface a control paints (bg-control-surface). */
+  --color-control-border: var(--contrast-control-border);
+  --color-control-surface: var(--control-surface);
+  --color-switch-thumb: var(--switch-thumb);
   --color-border: var(--contrast-border);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--contrast-accent-foreground);
@@ -849,6 +853,12 @@ html[data-desktop-backdrop="all"] [data-split-view] > [data-page-surface] {
   --destructive: var(--error);
   --border: var(--theme-light-border);
   --input: var(--theme-light-input);
+  /* Control outlines reach 3:1 (WCAG 1.4.11); --input stays the fill of tracks and hover tints. */
+  --control-border: var(--theme-light-control-border);
+  /* What a control paints under itself. Declared here, on the root, so it keeps the real canvas
+     colour where the desktop backdrop turns --background see-through (DESIGN.md 6g, 7d). */
+  --control-surface: var(--background);
+  --switch-thumb: var(--theme-light-card);
   --ring: var(--primary);
   --destructive-foreground: var(--error-foreground);
   --info: var(--theme-light-info);
@@ -930,6 +940,8 @@ html[data-desktop-backdrop="all"] [data-split-view] > [data-page-surface] {
     --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
     --border: var(--theme-dark-border);
     --input: var(--theme-dark-input);
+    --control-border: var(--theme-dark-control-border);
+    --switch-thumb: var(--surface-0);
     --info: var(--theme-dark-info);
     --info-foreground: var(--theme-dark-info-foreground);
     --attention: var(--theme-dark-attention);
@@ -971,6 +983,7 @@ html[data-desktop-backdrop="all"] [data-split-view] > [data-page-surface] {
   --muted-foreground: var(--theme-light-muted-foreground);
   --border: var(--theme-light-border);
   --input: var(--theme-light-input);
+  --control-border: var(--theme-light-control-border);
   --sidebar: var(--theme-light-sidebar);
   --sidebar-foreground: var(--theme-light-foreground);
   --sidebar-muted-foreground: var(--theme-light-muted-foreground);
@@ -992,6 +1005,7 @@ html[data-desktop-backdrop="all"] [data-split-view] > [data-page-surface] {
     --muted-foreground: #a3a3a3;
     --border: var(--theme-dark-border);
     --input: rgb(255 255 255 / 18%);
+    --control-border: var(--theme-dark-control-border);
     /* Local change: the sidebar takes the side surface (see :root). */
     --sidebar: var(--side-surface);
     --sidebar-foreground: var(--foreground);
@@ -1068,6 +1082,11 @@ html[data-desktop-backdrop="all"] [data-split-view] > [data-page-surface] {
   --contrast-input: color-mix(
     in srgb,
     color-mix(in srgb, var(--input) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-control-border: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--control-border) var(--appearance-contrast-base), transparent),
     var(--foreground) var(--appearance-contrast-border-boost)
   );
   --contrast-border: color-mix(
@@ -1268,7 +1287,7 @@ code {
   --font-mono: var(--term-font);
 }
 
-/* Conversation font (Settings, Appearance: 대화 글꼴). A conversation font of its own (lib/displayPrefs.ts
+/* Chat font (Settings, Appearance: 대화 글꼴). A conversation font of its own (lib/displayPrefs.ts
    puts data-chat-font and --font-chat-text-setting on the root) replaces the interface font
    inside the conversation, for inherited text and for the font-sans utility alike; unset, the
    conversation draws in the interface font. The terminal mode sets its own font on .term-root. */
@@ -1813,12 +1832,16 @@ button.chat-markdown-file-link {
    for horizontal overflow. Cells wrap and the table fits its lane. The root
    chat-markdown wrapping rules (overflow-wrap: anywhere) would let columns
    shrink to single characters, so restore word-boundary wrapping: the min
-   column width is the longest word, and only wider content scrolls. */
+   column width is the longest word, and only wider content scrolls. A Korean
+   word counts as one word too (keep-all; with `normal` a browser breaks between
+   any two Hangul syllables, and a Korean label column shrank to one character
+   next to a long code path, user report 2026-11-25). The Android app sizes its
+   columns by the same rule (apps/mobile markdownModel.ts tableColumnWidths). */
 .chat-markdown table {
   width: 100%;
   border-collapse: collapse;
   overflow-wrap: normal;
-  word-break: normal;
+  word-break: keep-all;
   /* One step under 15px prose. */
   font-size: calc(0.875rem * var(--chat-text-scale, 1));
 }
@@ -1855,6 +1878,16 @@ button.chat-markdown-file-link {
 .chat-markdown :is(th, td) {
   max-width: 24rem;
   overflow-wrap: break-word;
+}
+
+/* Inline code in a cell may break anywhere. A path or URL is one unbreakable word, so it made its
+   column's minimum as wide as the 24rem cap and squeezed the other columns to their minimum (a
+   one-character Korean label, user report 2026-11-25); with this the columns share the lane by their
+   content, and the code wraps only when its column is narrower than it. Measured in Chromium at 360px:
+   "조건 | 해당 후보" went from 24/396 (scrolling) to 137/223. The Android app sizes code the same way
+   (markdownModel.ts codeMinEm). */
+.chat-markdown :is(th, td) code {
+  overflow-wrap: anywhere;
 }
 
 /* Formula cells keep their natural width and scroll with the table. */
@@ -1969,7 +2002,7 @@ button.chat-markdown-file-link {
   outline-offset: 2px;
 }
 
-/* Conversation text size (Settings, Appearance; the size is in pt, and lib/displayPrefs.ts sets its factor
+/* Chat text size (Settings, Appearance; the size is in pt, and lib/displayPrefs.ts sets its factor
    over the 14pt the theme's text-sm is on the root as --chat-text-scale-setting; the root font
    size, the UI scale, multiplies it again). Inside the conversation (ThreadView marks it data-chat-text) the
    theme's text sizes, which the text-* utilities read as variables, take the factor, and so do
@@ -2511,6 +2544,13 @@ button.chat-markdown-file-link {
   }
   .term-menu-status {
     padding-inline-start: calc(2 * var(--term-cell));
+  }
+  /* The usage line of a command's arguments (commandArgumentHint.ts): wraps, never past two lines before it scrolls. */
+  .term-signature {
+    padding-inline-start: calc(2 * var(--term-cell));
+    max-height: 2lh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
   }
   /* The session picker (TerminalSessionPicker.tsx): a long model list scrolls instead of pushing the input down. */
   .term-picker-rows {

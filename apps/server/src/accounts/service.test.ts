@@ -14,7 +14,7 @@ import { VisibleIndex } from "../index/visible.ts";
 import { createServer } from "../http/server.ts";
 import { ShellService } from "../shell/service.ts";
 import { resolveTmux, shellEnv, shellUser } from "../shell/tmux.ts";
-import { AccountsService, loginCommand, shellQuote } from "./service.ts";
+import { AccountsService, detectRunMode, loginCommand, shellQuote, shortenHome } from "./service.ts";
 import type { CliRunner } from "./status.ts";
 
 const TMUX = resolveTmux();
@@ -29,7 +29,7 @@ interface Rig {
   close(): Promise<void>;
 }
 
-async function rig(opts: { config?: unknown; claudeDirs?: string[]; signedIn?: (provider: string, dir: string) => boolean; running?: "file" | { claude: { id: string; dir: string }[]; codex: { id: string; home: string }[]; claudeUsage: boolean; codexUsage: boolean } } = {}): Promise<Rig> {
+async function rig(opts: { codexMissing?: boolean; config?: unknown; claudeDirs?: string[]; signedIn?: (provider: string, dir: string) => boolean; running?: "file" | { claude: { id: string; dir: string }[]; codex: { id: string; home: string }[]; claudeUsage: boolean; codexUsage: boolean } } = {}): Promise<Rig> {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maru-acc-")));
   const file = path.join(home, ".config", "maru", "config.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -48,7 +48,8 @@ async function rig(opts: { config?: unknown; claudeDirs?: string[]; signedIn?: (
       : { code: signed ? 0 : 1, stdout: signed ? "Logged in using ChatGPT\n" : "Not logged in\n", stderr: "", missing: false, timedOut: false };
   };
   // No MARU_CONFIG: the default path under the scratch home, which is `file`, and a missing file means "detect".
-  const envFile = {} as NodeJS.ProcessEnv;
+  // The Codex program is a stand-in path unless the test asks for a server whose PATH has none.
+  const envFile = (opts.codexMissing ? { PATH: path.join(home, "no-such-bin") } : {}) as NodeJS.ProcessEnv;
   if (opts.config !== undefined) fs.writeFileSync(file, JSON.stringify(opts.config));
   for (const d of opts.claudeDirs ?? []) fs.mkdirSync(d, { recursive: true });
   const { loadUserConfig } = await import("../userConfig.ts");
@@ -56,7 +57,7 @@ async function rig(opts: { config?: unknown; claudeDirs?: string[]; signedIn?: (
     const c = loadUserConfig(envFile, home).config;
     return { claude: c.claudeAccounts, codex: c.codexAccounts, claudeUsage: c.claudeUsage, codexUsage: c.codexUsage };
   })();
-  const service = new AccountsService({ env: envFile, home, running: startup, shells, run });
+  const service = new AccountsService({ env: envFile, home, running: startup, shells, run, ...(opts.codexMissing ? {} : { codexBin: "/stand-in/codex" }) });
   const projects = new ProjectStore(":memory:");
   const chosen = new ChosenStore(":memory:");
   const view = new VisibleIndex(new SessionIndex((s) => s), chosen);
@@ -223,4 +224,49 @@ test("login opens a shell and types the CLI's own sign-in into it (a stand-in CL
   } finally {
     await r.close();
   }
+});
+
+test("the status carries the short folder, whether Codex can run, and how the server was started", async () => {
+  const r = await rig({ config: { claudeAccounts: [{ id: "w", dir: "~/.claude-w" }] } });
+  try {
+    const out = (await r.req("GET", "/api/accounts/status")).body as AccountsStatus;
+    assert.equal(out.accounts[0]!.shortDir, "~/.claude-w");
+    assert.equal(out.accounts[0]!.dir, path.join(r.home, ".claude-w"));
+    assert.equal(out.codexAvailable, true);
+    assert.equal(out.runMode, "terminal");
+  } finally {
+    await r.close();
+  }
+});
+
+test("without a codex program on the server's PATH a Codex account is refused, a Claude one is not", async () => {
+  const r = await rig({ codexMissing: true, config: { claudeAccounts: [], codexAccounts: [{ id: "old", home: "~/.codex-old" }] } });
+  try {
+    const status = (await r.req("GET", "/api/accounts/status")).body as AccountsStatus;
+    assert.equal(status.codexAvailable, false);
+    const add = await r.post("/api/accounts", { provider: "codex", id: "gpt" });
+    assert.equal(add.status, 409);
+    assert.match(add.body.error, /Codex CLI was not found/);
+    assert.equal(JSON.parse(fs.readFileSync(r.file, "utf8")).codexAccounts.length, 1, "the file is left as it was");
+    // The tmux check comes first in the login route, so this needs the shells.
+    const login = TMUX ? await r.post("/api/accounts/old/login") : { status: 409 };
+    assert.equal(login.status, 409, "the sign-in line is not typed for a program that is not there");
+    assert.equal((await r.post("/api/accounts", { provider: "claude", id: "work" })).status, 200);
+  } finally {
+    await r.close();
+  }
+});
+
+test("detectRunMode reads the supervisor's environment, and shortenHome writes the home folder as ~", () => {
+  assert.deepEqual(detectRunMode({ pm_id: "3", name: "maru" }), { mode: "pm2", name: "maru" });
+  assert.deepEqual(detectRunMode({ pm_id: "0" }), { mode: "pm2", name: null });
+  assert.deepEqual(detectRunMode({ INVOCATION_ID: "abc" }), { mode: "systemd", name: null });
+  assert.deepEqual(detectRunMode({ XPC_SERVICE_NAME: "xyz.maru.server" }), { mode: "launchd", name: "xyz.maru.server" });
+  assert.deepEqual(detectRunMode({ XPC_SERVICE_NAME: "0" }), { mode: "terminal", name: null });
+  assert.deepEqual(detectRunMode({ XPC_SERVICE_NAME: "application.com.apple.Terminal.1.2" }), { mode: "terminal", name: null });
+  assert.deepEqual(detectRunMode({}), { mode: "terminal", name: null });
+  assert.equal(shortenHome("/Users/a/.claude", "/Users/a"), "~/.claude");
+  assert.equal(shortenHome("/Users/a", "/Users/a"), "~");
+  assert.equal(shortenHome("/Users/ab/.claude", "/Users/a"), "/Users/ab/.claude");
+  assert.equal(shortenHome("/opt/x", "/Users/a"), "/opt/x");
 });

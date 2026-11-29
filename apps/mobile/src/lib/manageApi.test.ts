@@ -5,7 +5,15 @@ import assert from "node:assert/strict";
 import { webRouteAllowed } from "../../../server/src/devices/access.ts";
 import type { Pairing } from "./api.ts";
 import {
+  archiveSession,
+  orderArchive,
+  assignSession,
   chooseSession,
+  createProject,
+  deleteProject,
+  pinSession,
+  previewDelete,
+  updateProject,
   deleteOrphan,
   deleteSession,
   deleteUnit,
@@ -122,6 +130,43 @@ test("candidates are read page by page until the server's total, and an empty pa
   seen = [];
   answers = [{ sessions: [s("a")], total: 5, offset: 0 }, { sessions: [], total: 5, offset: 1 }];
   assert.equal((await fetchAllCandidates(pairing)).length, 1);
+});
+
+test("the drawer's menu writes go to the web's routes with its methods and bodies, and the server lets a phone token pass them", async () => {
+  await pinSession(pairing, { provider: "claude", id: "s1", pinned: true });
+  await archiveSession(pairing, { provider: "codex", id: "t1", archived: true });
+  await orderArchive(pairing, { keys: ["codex:t1", "claude:s1"] });
+  await assignSession(pairing, { provider: "claude", id: "s1", projectId: null });
+  await createProject(pairing, { name: "G" });
+  await updateProject(pairing, "p 1", { name: "H" });
+  await deleteProject(pairing, "p 1");
+  await previewDelete(pairing, [target]);
+  assert.deepEqual(
+    seen.map((s) => `${s.method} ${s.path}`),
+    [
+      "PUT /api/session-pin",
+      "PUT /api/session-archive",
+      "PUT /api/session-archive-order",
+      "PUT /api/session-project",
+      "POST /api/projects",
+      "PATCH /api/projects/p%201",
+      "DELETE /api/projects/p%201",
+      "POST /api/session-delete/preview",
+    ],
+  );
+  assert.deepEqual(seen[0]!.body, { provider: "claude", id: "s1", pinned: true });
+  assert.deepEqual(seen[2]!.body, { keys: ["codex:t1", "claude:s1"] });
+  assert.deepEqual(seen[3]!.body, { provider: "claude", id: "s1", projectId: null });
+  assert.deepEqual(seen[4]!.body, { name: "G" });
+  assert.deepEqual(seen[5]!.body, { name: "H" });
+  assert.equal(seen[6]!.body, undefined);
+  assert.deepEqual(seen[7]!.body, { targets: [target] });
+  for (const s of seen) {
+    assert.equal(s.authorization, "Bearer tok", s.path);
+    assert.equal(webRouteAllowed("android", s.method, decodeURIComponent(s.path), s.query), true, `${s.method} ${s.path}`);
+    // The encoded path passes too.
+    assert.equal(webRouteAllowed("android", s.method, s.path, s.query), true, `${s.method} ${s.path}`);
+  }
 });
 
 test("a refused write carries the server's reason", async () => {

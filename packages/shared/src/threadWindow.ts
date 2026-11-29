@@ -2,7 +2,7 @@
 // newest THREAD_FIRST_ROWS conversation rows first and THREAD_OLDER_ROWS more each time it asks
 // for older history, until the thread's start. The server cuts the window (conversationRowStarts,
 // windowStartIndex); the client puts older rows in front (prependOlder).
-import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem, ThreadSnapshot } from "./turnItems.ts";
+import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2Subagent, OrchestrationV2TurnItem, ThreadRunSummary, ThreadSnapshot } from "./turnItems.ts";
 
 /** Conversation rows a client opens a thread with (user decision 2026-11-16: 30). */
 export const THREAD_FIRST_ROWS = 30;
@@ -13,6 +13,48 @@ export const THREAD_OLDER_ROWS = 30;
 export type ThreadOlderFields = Partial<Omit<ThreadSnapshot, "threadId" | "visibleTurnItems" | "hasMoreBefore">>;
 
 /**
+ * A list field (the thread's runs, its subagents) as a client that holds the list gets it again:
+ * the order of every entry, and the entries that are new or changed. The lists grow with each older
+ * page of a long thread (a session with hundreds of subagents holds a megabyte of them), so sending
+ * them whole with every page costs more than the page's own rows.
+ */
+export interface ListDelta<T> {
+  /** Every entry id of the list now, oldest first, each without `idPrefix`, which they all start with. */
+  idPrefix: string;
+  ids: string[];
+  /** The entries the client lacks or holds in another content. */
+  upserts: T[];
+}
+
+/** `after` as a delta over `before`, or null when the lists are equal. */
+export function listDelta<T>(before: readonly T[], after: readonly T[], idOf: (entry: T) => string): ListDelta<T> | null {
+  const held = new Map<string, string>();
+  for (const e of before) held.set(idOf(e), JSON.stringify(e));
+  const upserts: T[] = [];
+  for (const e of after) if (held.get(idOf(e)) !== JSON.stringify(e)) upserts.push(e);
+  const ids = after.map(idOf);
+  if (upserts.length === 0 && ids.length === before.length && before.every((e, i) => idOf(e) === ids[i])) return null;
+  const idPrefix = commonPrefix(ids);
+  return { idPrefix, ids: idPrefix === "" ? ids : ids.map((id) => id.slice(idPrefix.length)), upserts };
+}
+
+/** The list a client holds after `delta`; an id it holds neither way is dropped. */
+export function applyListDelta<T>(held: readonly T[], delta: ListDelta<T>, idOf: (entry: T) => string): T[] {
+  const byId = new Map<string, T>();
+  for (const e of held) byId.set(idOf(e), e);
+  for (const e of delta.upserts) byId.set(idOf(e), e);
+  const out: T[] = [];
+  for (const id of delta.ids) {
+    const e = byId.get(delta.idPrefix + id);
+    if (e !== undefined) out.push(e);
+  }
+  return out;
+}
+
+export const runIdOf = (run: ThreadRunSummary): string => run.runId;
+export const subagentIdOf = (subagent: OrchestrationV2Subagent): string => subagent.id;
+
+/**
  * Older rows for a windowed subscriber, and those of the thread's other fields that changed (the
  * older lines add runs, subagents, usage). The rows go in front of the ones the client holds;
  * `positionShift` is added to the positions the client holds, since the server numbers rows from
@@ -20,6 +62,9 @@ export type ThreadOlderFields = Partial<Omit<ThreadSnapshot, "threadId" | "visib
  */
 export interface ThreadOlder extends ThreadOlderFields {
   threadId: string;
+  /** For a subscriber that sent `deltas`: the runs and subagents as a delta over what it holds, in place of whole lists. */
+  runsDelta?: ListDelta<ThreadRunSummary>;
+  subagentsDelta?: ListDelta<OrchestrationV2Subagent>;
   hasMoreBefore: boolean;
   /** Rows before the first row the client holds, oldest first. Empty when only positions or the other fields changed. */
   visibleTurnItems: OrchestrationV2ProjectedTurnItem[];
@@ -89,7 +134,7 @@ export function rowsThrough(items: readonly OrchestrationV2ProjectedTurnItem[], 
  */
 export function prependOlder(snapshot: ThreadSnapshot, older: ThreadOlder): ThreadSnapshot {
   if (older.threadId !== snapshot.threadId) return snapshot;
-  const { visibleTurnItems: rows, positionShift, requested: _requested, ...fields } = older;
+  const { visibleTurnItems: rows, positionShift, requested: _requested, runsDelta, subagentsDelta, ...fields } = older;
   const shift = (row: OrchestrationV2ProjectedTurnItem): OrchestrationV2ProjectedTurnItem => ({
     ...row,
     position: row.position + positionShift,
@@ -99,6 +144,8 @@ export function prependOlder(snapshot: ThreadSnapshot, older: ThreadOlder): Thre
   return {
     ...snapshot,
     ...fields,
+    ...(runsDelta ? { runs: applyListDelta(snapshot.runs, runsDelta, runIdOf) } : {}),
+    ...(subagentsDelta ? { subagents: applyListDelta(snapshot.subagents, subagentsDelta, subagentIdOf) } : {}),
     visibleTurnItems: rows.length === 0 && positionShift === 0 ? snapshot.visibleTurnItems : [...rows, ...held],
   };
 }

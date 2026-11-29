@@ -18,5 +18,32 @@ export const chat = {
   xl: { fontSize: 21, lineHeight: 30 },
 } as const;
 
+/**
+ * The top margin that centers an icon of `size` on the first line of text beside it (a row aligned
+ * to its top so the text can wrap): half of what the line is taller than the icon.
+ */
+export function iconLineInset(line: { lineHeight: number }, size: number): number {
+  return (line.lineHeight - size) / 2;
+}
+
 /** The web's control radius (--control-radius, rounded-lg: 0.5rem). */
 export const CONTROL_RADIUS = 8;
+
+/**
+ * The web's Badge at size sm below the `sm` breakpoint, which a phone is (ui/badge.tsx: h-5, min-w-5,
+ * rounded-[.25rem], px-[3px]); the sidebar's Badge and the header's count badges share it.
+ */
+export const BADGE_SM = { height: 20, minWidth: 20, borderRadius: 4, paddingHorizontal: 3 } as const;
+
+/** Material's touch target: every tappable thing reaches this many dp in both directions. */
+export const TOUCH_TARGET = 48;
+
+/**
+ * The hitSlop that brings a control of `width` by `height` up to the touch target. The control keeps
+ * its look; the slop lies outside it (a neighbor's own box wins where two overlap).
+ */
+export function slopTo(width: number, height: number = width): { top: number; bottom: number; left: number; right: number } {
+  const x = Math.max(0, (TOUCH_TARGET - width) / 2);
+  const y = Math.max(0, (TOUCH_TARGET - height) / 2);
+  return { top: y, bottom: y, left: x, right: x };
+}

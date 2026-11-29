@@ -19,7 +19,7 @@ const RETRY_MS = 100;
 
 export function useFindScroll(opts: {
   listRef: RefObject<FlatList<MessagesTimelineRow> | null>;
-  /** The list's rows as drawn (newest first, the list is inverted). */
+  /** The list's rows as drawn (oldest first, the newest at the bottom). */
   data: readonly MessagesTimelineRow[];
   view: TimelineView | null;
   find: TimelineFind | null | undefined;
@@ -29,6 +29,8 @@ export function useFindScroll(opts: {
   const target = find?.target ?? null;
   const index = target ? data.findIndex((r) => r.id === target.entryId) : -1;
   const have = index >= 0;
+  const lastRef = useRef(data.length - 1);
+  lastRef.current = data.length - 1;
   const indexRef = useRef(index);
   indexRef.current = index;
   const rounds = useRef(0);
@@ -71,7 +73,7 @@ export function useFindScroll(opts: {
     if (!out) return;
     out.current = {
       ids: info.viewableItems.flatMap((v) => (v.item ? [(v.item as MessagesTimelineRow).id] : [])),
-      atEnd: info.viewableItems.some((v) => v.index === 0),
+      atEnd: info.viewableItems.some((v) => v.index === lastRef.current),
     };
   }).current;
   const viewabilityConfig = useMemo(() => ({ itemVisiblePercentThreshold: 1 }), []);

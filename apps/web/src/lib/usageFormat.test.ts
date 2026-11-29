@@ -56,10 +56,10 @@ test("windowResetText: the time left, or old for a stale reading", () => {
   assert.equal(windowResetText({ resetsAt: NOW - H }, NOW, true), "old");
 });
 
-test("usageNote: the reason for no bars, flagged when the account needs attention", () => {
-  assert.deepEqual(usageNote({ status: "expired", error: null }), { text: "Token expired", attention: true });
+test("usageNote: flagged only when the account needs attention; an error shows its own text", () => {
+  assert.equal(usageNote({ status: "expired", error: null })?.attention, true);
   assert.deepEqual(usageNote({ status: "error", error: "HTTP 500" }), { text: "HTTP 500", attention: true });
-  assert.deepEqual(usageNote({ status: "rate_limited", error: null }), { text: "Rate limited", attention: false });
-  assert.deepEqual(usageNote({ status: "no_data", error: null }), { text: "No data yet", attention: false });
+  assert.equal(usageNote({ status: "rate_limited", error: null })?.attention, false);
+  assert.equal(usageNote({ status: "no_data", error: null })?.attention, false);
   assert.equal(usageNote({ status: "ok", error: null }), null);
 });

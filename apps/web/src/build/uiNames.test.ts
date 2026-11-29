@@ -382,16 +382,6 @@ test("every .tsx file under src still parses, keeps its lines, and every DOM tag
   }
 });
 
-test("real src: tags under contexts and children-only wrappers get the name of the component using them", () => {
-  const byFile = new Map(transformedSrc().map((f) => [f.rel, f.out]));
-  // WorkLogList's outermost tag is a context named without Context or Ctx (createContext in the file).
-  assert.match(byFile.get("components/chat/WorkLog.tsx")!, /<GroupedRows value>\s*<div data-ui="WorkLogList"/);
-  // RightPanelContent returns <SessionFolder>{(folder) => <div ...>}</SessionFolder>.
-  assert.match(byFile.get("components/files/RightPanel.tsx")!, /\{\(folder\) => \(\s*<div data-ui="RightPanelContent"/);
-  // The composer's model button: <Tooltip> holds state only, so the name goes to the trigger.
-  assert.match(byFile.get("components/chat/ComposerModelButton.tsx")!, /<TooltipTrigger data-ui="ComposerModelButton"/);
-});
-
 /** Reads of the build's attributes in a source text: selectors, dataset and getAttribute. */
 function attributeReads(text: string): string[] {
   // \x60 is a backtick (a literal one in the pattern trips Node's type stripping).

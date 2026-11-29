@@ -5,12 +5,20 @@
 // and pick, role radiogroup and radio).
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
-import type { CSSProperties, ReactNode } from "react";
+import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 
 import { pickedValue } from "~/lib/settingControl.logic";
 import { cn } from "~/lib/utils";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+
+const ControlDescriptionContext = createContext<string | undefined>(undefined);
+
+/** A row's description element id, for the controls inside the row to name it as their description (review A16). */
+export const ControlDescriptionProvider = ControlDescriptionContext.Provider;
+export function useControlDescriptionId(): string | undefined {
+  return useContext(ControlDescriptionContext);
+}
 
 export interface ChoiceOption {
   value: string;
@@ -26,9 +34,11 @@ export function SegmentedChoice(props: {
   onChange: (value: string) => void;
 }) {
   const values = props.options.map((o) => o.value);
+  const describedBy = useControlDescriptionId();
   return (
     <ToggleGroup
       aria-label={props.label}
+      aria-describedby={describedBy}
       value={[props.value]}
       disabled={props.disabled}
       onValueChange={(pressed: unknown[]) => {
@@ -37,7 +47,7 @@ export function SegmentedChoice(props: {
       }}
     >
       {props.options.map((o) => (
-        <ToggleGroupItem key={o.value} value={o.value}>
+        <ToggleGroupItem key={o.value} value={o.value} tabIndex={o.value === props.value ? 0 : -1}>
           {o.label}
         </ToggleGroupItem>
       ))}
@@ -66,12 +76,23 @@ export function SwatchChoice(props: {
   options: ReadonlyArray<SwatchOption>;
   disabled?: boolean;
   className?: string;
+  /** Writes the chosen colour's name beside the circles, so a name needs no hover (colours that look alike, review A3). */
+  showName?: boolean;
   onChange: (value: string) => void;
 }) {
   const values = props.options.map((o) => o.value);
+  const describedBy = useControlDescriptionId();
+  const chosen = props.options.find((o) => o.value === props.value);
   return (
+    <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1", props.showName && "justify-start @min-[32rem]/settings-row:justify-end")}>
+      {props.showName && chosen ? (
+        <span aria-hidden data-swatch-name="" className="text-xs text-muted-foreground">
+          {chosen.label}
+        </span>
+      ) : null}
     <RadioGroup
       aria-label={props.label}
+      aria-describedby={describedBy}
       value={props.value}
       disabled={props.disabled}
       onValueChange={(next) => {
@@ -89,8 +110,10 @@ export function SwatchChoice(props: {
                 data-swatch={o.value}
                 className={cn(
                   "relative inline-flex shrink-0 cursor-pointer items-center justify-center outline-none transition-shadow",
-                  "ring-offset-2 ring-offset-background data-checked:ring-2 data-checked:ring-primary focus-visible:ring-2 focus-visible:ring-ring",
-                  "pointer-coarse:after:absolute pointer-coarse:after:size-11 data-disabled:cursor-not-allowed data-disabled:opacity-64",
+                  "ring-offset-2 ring-offset-control-surface data-checked:ring-2 data-checked:ring-primary hover:ring-2 hover:ring-foreground/30 data-checked:hover:ring-primary",
+                  // The focus ring is an outer line in the text colour, so a chosen circle (a blue ring) and a focused one differ.
+                  "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-foreground",
+                  "after:absolute after:-inset-1 pointer-coarse:after:size-11 pointer-coarse:after:inset-auto data-disabled:cursor-not-allowed data-disabled:opacity-64",
                   "size-6 rounded-full border border-foreground/25",
                 )}
                 style={o.background ? ({ background: o.background } as CSSProperties) : undefined}
@@ -105,5 +128,6 @@ export function SwatchChoice(props: {
         </Tooltip>
       ))}
     </RadioGroup>
+    </div>
   );
 }

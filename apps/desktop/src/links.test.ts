@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isServerUrl, linkTarget, siteOrigin } from "./links.ts";
+import { isServerUrl, linkTarget, serverPageUrl, siteOrigin } from "./links.ts";
 import { parseWindowState, restorableBounds } from "./windowState.ts";
 
 const S = "https://maru.example.com";
@@ -36,4 +36,12 @@ test("window state: restored only when the window lies inside a display", () => 
   for (const bad of ["", "{", "{}", JSON.stringify({ bounds: { x: "1", y: 0, width: 1, height: 1 } })]) {
     assert.equal(parseWindowState(bad), null, bad);
   }
+});
+
+test("serverPageUrl keeps a path on the paired server and refuses everything else", () => {
+  assert.equal(serverPageUrl("/?view=settings&tab=devices", S), `${S}/?view=settings&tab=devices`);
+  for (const bad of ["", "?x", "https://evil.example.com/", "//evil.example.com/x", "/\\evil.example.com", "javascript:alert(1)", 42, null]) {
+    assert.equal(serverPageUrl(bad, S), null, String(bad));
+  }
+  assert.equal(serverPageUrl("/", null), null);
 });

@@ -12,13 +12,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, screen, session, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, screen, session, shell, type IpcMainInvokeEvent } from "electron";
 import type { DesktopDevice } from "@maru/shared";
 import { attachAuth } from "./auth.ts";
 import { readLeanRequest } from "./leanState.ts";
 import { LeanWindows } from "./leanWindows.ts";
 import { DropReplies, SplitDragTracker, closesAfter, contentPoint } from "./splitDrag.ts";
-import { isServerUrl } from "./links.ts";
+import { isServerUrl, serverPageUrl } from "./links.ts";
 import { menuTemplate } from "./menu.ts";
 import { readPairingInput, readPairingLink, readServer } from "./pairingInput.ts";
 import { createPairingStore, hasLegacyPairingFile } from "./pairingBackends.ts";
@@ -519,6 +519,12 @@ function start(): void {
       fromApp(e);
       if (typeof text !== "string") throw new Error("copy-text: text must be a string");
       clipboard.writeText(text);
+    });
+    ipcMain.handle("maru:open-in-browser", async (e, raw: unknown) => {
+      const p = fromApp(e);
+      const url = serverPageUrl(raw, p.server);
+      if (!url) throw new Error("open-in-browser: a path of the server is needed");
+      await shell.openExternal(url);
     });
     ipcMain.handle("maru:lean-open", (e, raw: unknown) => {
       const p = fromApp(e);

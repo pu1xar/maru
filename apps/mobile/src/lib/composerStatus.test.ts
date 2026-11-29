@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ThreadGoalState, ThreadSnapshot } from "@maru/shared";
-import { composerStatus, contextLabel, goalOf, goalText } from "./composerStatus.ts";
+import { cacheClockOf, composerStatus, contextLabel, goalOf, goalText } from "./composerStatus.ts";
 
 function snapshot(state: Record<string, unknown>, tokenUsage: Record<string, unknown> | null = null): ThreadSnapshot {
   return { state: { ownership: "headless", control: "headless", nameSource: "id", ...state }, tokenUsage } as unknown as ThreadSnapshot;
@@ -45,4 +45,16 @@ test("a Claude goal counts the clock since it was set, and its checks", () => {
   };
   assert.equal(goalText(goal, true, 999, setAt + 5 * 60_000), "Goal active (5m, 2 checks)");
   assert.equal(goalText(goal, false, 0, setAt + 30_000), "Goal active (30s, 2 checks)");
+});
+
+test("the cache clock counts the minutes left, then says expired, and hides while a turn runs", () => {
+  const at = "2026-11-21T10:00:00.000Z";
+  const cache = { at, ttlMs: 300_000 };
+  const start = Date.parse(at);
+  assert.equal(cacheClockOf(cache, false, start + 60_000)?.label, "Cache 4m");
+  assert.equal(cacheClockOf(cache, false, start + 270_000)?.label, "Cache under 1m");
+  assert.equal(cacheClockOf(cache, false, start + 300_000)?.label, "Cache expired");
+  assert.equal(cacheClockOf(cache, true, start + 60_000), null);
+  assert.equal(cacheClockOf(null, false, start), null);
+  assert.equal(cacheClockOf({ ...cache, cold: true }, false, start)?.label, "No cache");
 });

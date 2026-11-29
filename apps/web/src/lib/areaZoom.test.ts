@@ -3,9 +3,7 @@ import assert from "node:assert/strict";
 import {
   zoomKeyDirection,
   AREA_ZOOM_STEPS,
-  DEFAULT_AREA_ZOOM,
   ZOOM_GESTURE_GAP_MS,
-  ZOOM_STEP_DELTA,
   applyZoomShortcut,
   areaZoomAttributes,
   zoomAreaOf,
@@ -16,7 +14,6 @@ import {
   setAreaZoom,
   stepValue,
   stepZoom,
-  zoomLabel,
   type WheelSample,
   type ZoomGesture,
 } from "./areaZoom.ts";
@@ -80,11 +77,6 @@ test("stepValue moves one step and holds at the ends", () => {
   assert.equal(stepValue(CHAT_TEXT_STEPS, 14.5, 1), 15);
 });
 
-test("the sidebar and panel steps are percents around 100", () => {
-  assert.deepEqual([...AREA_ZOOM_STEPS], [85, 90, 100, 110, 120, 135, 150]);
-  assert.ok(AREA_ZOOM_STEPS.includes(DEFAULT_AREA_ZOOM));
-});
-
 test("zoom modifiers: Cmd or Ctrl on a Mac, Ctrl alone elsewhere, never with Shift or Alt", () => {
   assert.equal(isZoomWheel(wheel({ ctrlKey: true }), true), true);
   assert.equal(isZoomWheel(wheel({ metaKey: true }), true), true);
@@ -102,7 +94,6 @@ test("a pinch (small ctrl wheels 16ms apart) steps every 10px of wheel, and spre
   assert.deepEqual(out, [0, 0, 0, 1, 0, 0, 0, 1]);
   const pinchIn = steps(Array.from({ length: 4 }, (_, i) => wheel({ timeStamp: i * 16, deltaY: 2.5, ctrlKey: true })));
   assert.deepEqual(pinchIn, [0, 0, 0, -1]);
-  assert.equal(ZOOM_STEP_DELTA, 10);
 });
 
 test("each mouse notch is one step, a large one too", () => {
@@ -182,10 +173,7 @@ test("stepZoom moves the conversation and terminal values themselves", () => {
   setAreaZoom("sidebar", 90);
 });
 
-test("labels and area attributes", () => {
-  assert.equal(zoomLabel("terminal", 16), "16pt");
-  assert.equal(zoomLabel("chat", 15), "15pt");
-  assert.equal(zoomLabel("panel", 120), "120%");
+test("area attributes", () => {
   assert.deepEqual(areaZoomAttributes("chat", "k"), { "data-zoom-area": "chat", "data-zoom-key": "k" });
   assert.deepEqual(areaZoomAttributes("panel", "k", 135), {
     "data-zoom-area": "panel",

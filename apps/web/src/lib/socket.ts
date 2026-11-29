@@ -149,7 +149,8 @@ export class SocketHub {
       type: "thread.subscribe",
       threadId,
       ...(pageSize === undefined ? {} : { pageSize }),
-      ...(rows === undefined ? {} : { rows }),
+      // A windowed subscription takes runs and subagents of older pages as deltas (thread.subscribe `deltas`).
+      ...(rows === undefined ? {} : { rows, deltas: true }),
       ...(have === undefined ? {} : { have }),
     });
   }

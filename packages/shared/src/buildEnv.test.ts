@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildEnvFile, loadBuildEnv, parseBuildEnv } from "./buildEnv.ts";
+import { loadBuildEnv, parseBuildEnv } from "./buildEnv.ts";
 
 test("parseBuildEnv reads KEY=VALUE lines, comments, export and one pair of quotes", () => {
   const out = parseBuildEnv(
@@ -45,9 +45,4 @@ test("loadBuildEnv fills only what the environment lacks, and a missing file is 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("the file is ~/.config/maru/build.env unless MARU_BUILD_ENV names another", () => {
-  assert.equal(buildEnvFile({}), path.join(os.homedir(), ".config", "maru", "build.env"));
-  assert.equal(buildEnvFile({ MARU_BUILD_ENV: "/x/y.env" }), "/x/y.env");
 });

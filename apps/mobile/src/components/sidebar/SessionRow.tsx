@@ -15,6 +15,7 @@ import { type } from "../../typography.ts";
 import { Press } from "../Press.tsx";
 import { ActivityMark } from "./ActivityMark.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
+import { RING, rowSurface } from "./rowStyle.tsx";
 import { useSidebarColors } from "./useSidebarColors.ts";
 
 export const SessionRow = memo(function SessionRow(props: {
@@ -22,6 +23,8 @@ export const SessionRow = memo(function SessionRow(props: {
   groupKind: SessionGroup["kind"];
   selected: boolean;
   onPress: () => void;
+  /** A long press opens the session menu (the web's row menu and right click). */
+  onLongPress: () => void;
 }) {
   const { s } = props;
   const p = usePalette();
@@ -35,19 +38,16 @@ export const SessionRow = memo(function SessionRow(props: {
   return (
     <Press
       onPress={props.onPress}
+      onLongPress={props.onLongPress}
       hitSlop={{ top: 4, bottom: 4 }}
       accessibilityRole="button"
       accessibilityState={{ selected: props.selected }}
-      accessibilityLabel={`${title}, ${ACTIVITY_LABEL[activity]}${facts.pinned ? ", pinned" : ""}${props.groupKind === "archive" ? ", in Archive" : ""}${facts.terminalHeld ? ", open in terminal" : ""}`}
-      style={[
-        styles.row,
-        props.selected ? { backgroundColor: sc.rowActive } : null,
-        props.selected && sc.rowActiveRing ? { borderWidth: 1, borderColor: sc.rowActiveRing } : null,
-      ]}
+      accessibilityLabel={`${title}, ${ACTIVITY_LABEL[activity]}${facts.pinned ? ", pinned" : ""}${props.groupKind === "archive" ? ", archived" : ""}${facts.terminalHeld ? ", open in a terminal" : ""}`}
+      style={[styles.row, rowSurface(sc, props.selected)]}
     >
-      <ProviderIcon provider={s.provider} size={14} opacity={recede ? 0.5 : 1} />
+      <ProviderIcon provider={s.provider} size={14} recede={recede} />
       <Text
-        style={[type.sidebar, styles.title, { color: p.text, fontWeight: recede ? "400" : "500", opacity: recede ? 0.75 : 1 }]}
+        style={[type.sidebar, styles.title, { color: p.text, fontWeight: recede ? "400" : "500", opacity: recede ? 0.75 : s.status === "error" ? 0.95 : 1 }]}
         numberOfLines={1}
       >
         {title}
@@ -60,8 +60,9 @@ export const SessionRow = memo(function SessionRow(props: {
 });
 
 const styles = StyleSheet.create({
-  // h-9, gap-2.5, px-2.5, and ps-9 so the mark starts in the folder name's column; rounded-md.
-  row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 36, paddingEnd: 10, paddingStart: 36, borderRadius: 6 },
+  // h-9, gap-2.5, px-2.5, and ps-9 so the mark starts in the folder name's column; rounded-md. The ring's
+  // width comes off the paddings (rowStyle.tsx).
+  row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 36, paddingEnd: 10 - RING, paddingStart: 36 - RING, borderRadius: 6 },
   title: { flex: 1, minWidth: 0 },
   status: { minWidth: 24, height: 24, alignItems: "flex-end", justifyContent: "center" },
 });

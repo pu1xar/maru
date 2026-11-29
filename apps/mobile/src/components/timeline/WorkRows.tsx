@@ -7,6 +7,8 @@ import { createContext, memo, useContext, useMemo, useState, type ReactNode, cre
 import { Linking, ScrollView, StyleSheet, useColorScheme, View } from "react-native";
 import { Text } from "../ui/Text.tsx";
 import { BrainIcon, ChevronRightIcon, CircleAlertIcon, ExternalLinkIcon, Minimize2Icon } from "lucide-react-native";
+import { iconLineInset } from "../ui/metrics.ts";
+import { FadedIcon } from "../ui/FadedIcon.tsx";
 import { type IconComponent } from "../ui/AppIcons.tsx";
 import { liveThoughtLine } from "../../../../web/src/client-runtime/work-log/presentation.ts";
 import {
@@ -23,18 +25,23 @@ import {
   toolGroupSummaryIconName,
   workEntryIconName,
 } from "../../../../web/src/components/chat/TimelineWorkEntryRow.logic.ts";
+import { withVisibleControlCharacters } from "../../../../web/src/client-runtime/work-log/commandLabel.ts";
+import { DEFAULT_TIMESTAMP_FORMAT, formatUpcomingTimestamp } from "../../../../web/src/timestampFormat.ts";
 import { formatWorkingTimerNow } from "../../../../web/src/components/chat/TimelineWorkGroupRows.logic.ts";
 import type { MessagesTimelineRow, TimelineWorkEntry } from "../../lib/timeline.ts";
 import { workEntryCanOpen, workEntryDetail, type DetailBlock } from "../../lib/timelineDetail.ts";
-import { tones } from "../../lib/timelineTones.ts";
-import { diffDisplayRows, diffLineTint, failedToolIconColor, groupEntryOpacity, GROUP_INDENT, messageTimeLabel, withAlpha } from "../../lib/timelineView.ts";
+import { isLightPalette, tones } from "../../lib/timelineTones.ts";
+import { diffDisplayRows, diffHasLanguage, diffLineTint, failedToolIconColor, groupEntryOpacity, GROUP_INDENT, messageTimeLabel, TOOL_ICON_OPACITY, toolIconTint, withAlpha } from "../../lib/timelineView.ts";
 import { type } from "../../typography.ts";
 import { useAppearance } from "../../appearance.tsx";
 import { fonts, usePalette, type Palette } from "../../theme.ts";
 import { Markdown } from "../Markdown.tsx";
 import { Press } from "../Press.tsx";
+import { HighlightedText, SYNTAX_MAX_CHARS, SyntaxTokens, useSyntaxEngine, useSyntaxTokens } from "../SyntaxText.tsx";
+import { GroupScrollBox, useGroupEntryLayout } from "./GroupScrollBox.tsx";
 import { Shine } from "./Shine.tsx";
 import { notifiedSubagent, SubagentNotificationCard } from "./SubagentRows.tsx";
+import { WithBackground } from "./BackgroundButton.tsx";
 import { ROW_HIT_SLOP, TOOL_ICON, useTimelineCtx } from "./TimelineContext.ts";
 import { useNow } from "./useNow.ts";
 
@@ -59,9 +66,12 @@ export const WorkSection = memo(function WorkSection({ row }: { row: Row<"work">
     return (
       <NestedCtx.Provider value>
         <View style={{ paddingLeft: GROUP_INDENT }}>
-          {entries.map((e) => (
-            <EntryRow key={e.id} entry={e} />
-          ))}
+          {/* The group's own scroll box: 18rem or half the screen, fades, the reader's place kept (web ExpandedWorkGroupEntries). */}
+          <GroupScrollBox anchorKey={row.id} entries={entries}>
+            {entries.map((e) => (
+              <EntryRow key={e.id} entry={e} />
+            ))}
+          </GroupScrollBox>
         </View>
       </NestedCtx.Provider>
     );
@@ -82,11 +92,17 @@ function rowMetrics(nested: boolean) {
     : { icon: 16, slot: 24, text: type.row, detailIndent: 28 };
 }
 
-function RowIcon({ name, color, nested, opacity }: { name: IconComponent; color: string; nested: boolean; opacity?: number }) {
+/**
+ * A row's icon. The web draws every tool icon muted (ToolActivityIconView: opacity-70, and a darker
+ * glyph in the light theme), a failed or warning one included; only an error row's alert is plain.
+ */
+function RowIcon({ name, color, nested, muted = true, topAligned = false }: { name: IconComponent; color: string; nested: boolean; muted?: boolean; topAligned?: boolean }) {
   const m = rowMetrics(nested);
+  const p = usePalette();
+  // In a row aligned to its top (wrapping text), the icon sits on the middle of the text's first line.
   return (
-    <View style={{ width: m.slot, alignItems: "center" }}>
-      {createElement(name, { size: m.icon, color, ...(opacity === undefined ? {} : { style: { opacity } }) })}
+    <View style={[{ width: m.slot, alignItems: "center" }, topAligned ? { marginTop: iconLineInset(m.text, m.icon) } : null]}>
+      {muted ? <FadedIcon opacity={TOOL_ICON_OPACITY}>{createElement(name, { size: m.icon, color: toolIconTint(color, isLightPalette(p)) })}</FadedIcon> : createElement(name, { size: m.icon, color })}
     </View>
   );
 }
@@ -117,6 +133,8 @@ const EntryRow = memo(function EntryRow({ entry, displayLabel }: { entry: Timeli
   const scheme = useColorScheme();
   const m = rowMetrics(nested);
   const [open, setOpen] = useState(false);
+  // Inside a group's scroll box the row reports its height, so an opened row makes the box taller (web updateExpandedContentHeight).
+  const onBoxLayout = useGroupEntryLayout(entry.id);
   const item = entry.projectedItem?.item;
   const t = tones(p);
   // A task notification that names a subagent the thread knows is that subagent's card (web SimpleWorkEntryRow).
@@ -128,16 +146,16 @@ const EntryRow = memo(function EntryRow({ entry, displayLabel }: { entry: Timeli
   }
   if (item?.type === "error" && item.status === "failed") {
     const warning = item.failure.class === "usage_limit";
-    const resetAt = item.failure.resetAt ? new Date(item.failure.resetAt) : null;
-    const label = warning
-      ? `Usage limit reached${resetAt && !Number.isNaN(resetAt.getTime()) ? `. Try again after ${resetAt.toLocaleString("en-US")}` : ""}`
-      : entry.label;
+    // The reset time is the viewer's local time; naming the zone keeps it unambiguous (web WorkEntryLogRow).
+    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const resetTime = item.failure.resetAt ? `${formatUpcomingTimestamp(item.failure.resetAt, DEFAULT_TIMESTAMP_FORMAT, undefined, timeZone)} (${timeZone})` : null;
+    const label = warning ? `Usage limit reached${resetTime ? `. You can try again after ${resetTime}` : ""}` : entry.label;
     const color = warning ? t.warning : t.error;
     const time = messageTimeLabel(entry.createdAt);
     return (
       <View>
         <View style={[styles.entryHead, nested ? styles.nestedHead : null, { alignItems: "flex-start" }]}>
-          <RowIcon name={CircleAlertIcon} color={warning ? p.warn : p.danger} nested={nested} />
+          <RowIcon name={CircleAlertIcon} color={warning ? p.warn : p.danger} nested={nested} muted={false} topAligned />
           <Text style={[styles.entryLabel, m.text, { color, fontWeight: "500" }]}>{label}</Text>
           {time ? <Text style={[type.small, { color: p.muted, fontVariant: ["tabular-nums"] }]}>{time}</Text> : null}
         </View>
@@ -167,7 +185,7 @@ const EntryRow = memo(function EntryRow({ entry, displayLabel }: { entry: Timeli
   const labelColor = warning ? t.warning : severe ? t.error : workLogEntryIsToolLike(entry) ? p.muted : withAlpha(p.text, 0.8);
   const recedes = nested && !open;
   return (
-    <View>
+    <View onLayout={onBoxLayout}>
       <Press
         onPress={canOpen ? () => setOpen((o) => !o) : undefined}
         hitSlop={nested ? NESTED_HIT_SLOP : ROW_HIT_SLOP}
@@ -176,7 +194,7 @@ const EntryRow = memo(function EntryRow({ entry, displayLabel }: { entry: Timeli
         accessibilityLabel={failed ? `${shown}, tool call failed` : shown}
         accessibilityState={canOpen ? { expanded: open } : undefined}
       >
-        <RowIcon name={icon} color={iconColor} nested={nested} opacity={warning || severe || failed ? 1 : 0.8} />
+        <RowIcon name={icon} color={iconColor} nested={nested} />
         <Text numberOfLines={1} style={[styles.entryLabel, m.text, { color: labelColor }, warning || severe ? { fontWeight: "500" } : null]}>
           {shown}
         </Text>
@@ -187,7 +205,7 @@ const EntryRow = memo(function EntryRow({ entry, displayLabel }: { entry: Timeli
         ) : null}
         {canOpen ? (
           <View style={styles.chevron}>
-            <ChevronRightIcon size={12} color={p.muted} style={{ opacity: 0.7, transform: [{ rotate: open ? "90deg" : "0deg" }] }} />
+            <FadedIcon opacity={0.7} style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}><ChevronRightIcon size={12} color={p.muted} /></FadedIcon>
           </View>
         ) : null}
       </Press>
@@ -221,8 +239,24 @@ function QuestionAnswerHistory({ p, answer }: { p: Palette; answer: NonNullable<
   );
 }
 
+const CALL_GAP = 6;
+const isCall = (b: DetailBlock): boolean => "call" in b && b.call === true;
+const SECTION_GAP = 8;
+
 /** Monospace at the chat code size and the web's relaxed leading (V2ItemInspector monoClassName). */
 const mono = { fontFamily: fonts.mono, fontSize: type.code.fontSize, lineHeight: 21 } as const;
+
+/** A command run by a tool, colored as bash once the highlighter is loaded (web ShellCommandBlock). */
+function ShellCommand({ command, color }: { command: string; color: string }) {
+  const code = withVisibleControlCharacters(command.trim());
+  const tokens = useSyntaxTokens(code, "bash");
+  if (!code) return null;
+  return (
+    <Text style={[mono, { color }]} selectable>
+      {tokens ? <SyntaxTokens tokens={tokens} /> : code}
+    </Text>
+  );
+}
 
 /** Text in a box that scrolls past `maxHeight` (web max-h-80 and max-h-64 pre). */
 function Scrolling({ maxHeight, children }: { maxHeight: number; children: ReactNode }) {
@@ -243,7 +277,10 @@ export function DetailBlocks({ p, blocks }: { p: Palette; blocks: DetailBlock[] 
   return (
     <View style={styles.panel}>
       {blocks.map((b, i) => (
-        <Block key={i} p={p} block={b} />
+        // A tool call's command, arguments and output sit 6 apart (web ToolCallBody space-y-1.5), the sections 8.
+        <View key={i} style={i > 0 ? { marginTop: isCall(b) && isCall(blocks[i - 1]!) ? CALL_GAP : SECTION_GAP } : undefined}>
+          <Block p={p} block={b} />
+        </View>
       ))}
     </View>
   );
@@ -254,27 +291,30 @@ function Block({ p, block }: { p: Palette; block: DetailBlock }) {
   const strong = withAlpha(p.text, 0.85);
   switch (block.kind) {
     case "command":
-      return <Text style={[mono, { color: strong }]} selectable>{block.text}</Text>;
+      // A tool call's command is colored as bash (web ShellCommandBlock); a search pattern is plain.
+      return block.call ? <ShellCommand command={block.text} color={strong} /> : <Text style={[mono, { color: strong }]} selectable>{block.text}</Text>;
     case "args":
       return (
         <View>
           {block.items.map((it, i) => (
             <Text key={i} style={[mono, { color: strong }]} selectable>
               <Text style={{ color: p.muted }}>{`${it.key} `}</Text>
-              {it.value}
+              {it.json ? <HighlightedText code={it.value} language="json" /> : it.value}
             </Text>
           ))}
         </View>
       );
-    case "output":
-      // The web's TOOL_OUTPUT_FRAME: a thin border around a tool's output, no fill.
-      return (
-        <View style={[styles.outputFrame, { borderColor: withAlpha(p.border, 0.6) }]}>
-          <Scrolling maxHeight={320}>
-            <Text style={[mono, { color: block.json ? strong : p.muted }]} selectable>{block.text}</Text>
-          </Scrolling>
-        </View>
+    case "output": {
+      // The web's TOOL_OUTPUT_FRAME: a thin border around a tool's output (not around its arguments or a notice), no fill.
+      const text = (
+        <Scrolling maxHeight={320}>
+          <Text style={[mono, { color: block.json ? strong : p.muted }]} selectable>
+            {block.json ? <HighlightedText code={block.text} language="json" /> : block.text}
+          </Text>
+        </Scrolling>
       );
+      return block.framed ? <View style={[styles.outputFrame, { borderColor: withAlpha(p.border, 0.6) }]}>{text}</View> : text;
+    }
     case "plain":
       return (
         <Scrolling maxHeight={256}>
@@ -305,7 +345,7 @@ function Block({ p, block }: { p: Palette; block: DetailBlock }) {
         </View>
       );
     case "diff":
-      return <DiffView p={p} diff={block.text} />;
+      return <DiffView p={p} diff={block.text} path={block.path} />;
     case "markdown":
       return <Markdown text={block.text} color={p.text} />;
     case "files":
@@ -341,8 +381,14 @@ function Block({ p, block }: { p: Palette; block: DetailBlock }) {
 }
 
 /** A unified diff: old and new line numbers, a +/- column, added lines on a success wash and removed ones on an error wash (web DiffView). */
-function DiffView({ p, diff }: { p: Palette; diff: string }) {
-  const { rows, numberDigits } = useMemo(() => diffDisplayRows(diff), [diff]);
+function DiffView({ p, diff, path }: { p: Palette; diff: string; path: string | undefined }) {
+  // The hunks' languages come from their files (else the change's own); the colors arrive once the highlighter has loaded.
+  const wantsColors = useMemo(() => diff.length <= SYNTAX_MAX_CHARS && diffHasLanguage(diff, path), [diff, path]);
+  const engine = useSyntaxEngine(wantsColors);
+  const { rows, numberDigits } = useMemo(
+    () => diffDisplayRows(diff, engine ? { path, run: engine.highlightSyntaxCached } : undefined),
+    [diff, path, engine],
+  );
   const t = tones(p);
   // A monospace character is about 0.6 of its size wide; the column holds the digits and the 8 of padding (web: Nch + 0.5rem).
   const { env } = useAppearance();
@@ -361,7 +407,9 @@ function DiffView({ p, diff }: { p: Palette; diff: string }) {
             <Text style={[mono, { width: Math.round(cell * 0.6 * 3), textAlign: "center", color: row.type === "add" ? t.success : row.type === "del" ? t.error : p.muted }]}>
               {row.type === "add" ? "+" : row.type === "del" ? "-" : " "}
             </Text>
-            <Text style={[mono, { flex: 1, paddingRight: 8, color: withAlpha(p.text, 0.85) }]} selectable>{row.text}</Text>
+            <Text style={[mono, { flex: 1, paddingRight: 8, color: withAlpha(p.text, 0.85) }]} selectable>
+              {row.tokens ? <SyntaxTokens tokens={row.tokens} /> : row.text}
+            </Text>
           </View>
         ),
       )}
@@ -382,7 +430,7 @@ export const WorkToggleRow = memo(function WorkToggleRow({ row }: { row: Row<"wo
       accessibilityLabel={row.hasFailure ? `${row.summary}, tool call failed` : row.summary}
       accessibilityState={{ expanded: row.expanded }}
     >
-      <RowIcon name={TOOL_ICON[toolGroupSummaryIconName(row.summaryKind)]} color={row.hasFailure ? failedToolIconColor(p.danger) : p.muted} nested={false} opacity={row.hasFailure ? 1 : 0.8} />
+      <RowIcon name={TOOL_ICON[toolGroupSummaryIconName(row.summaryKind)]} color={p.muted} nested={false} />
       <Text numberOfLines={1} style={[styles.entryLabel, type.row, { color: p.muted }]}>{row.summary}</Text>
     </Press>
   );
@@ -401,22 +449,26 @@ export const LiveWorkRow = memo(function LiveWorkRow({ row }: { row: Row<"work-l
     : row.entry.itemType === "reasoning"
       ? thoughtPreviewText(row.entry.detail ?? label, row.active ? "Thinking" : "Thought")
       : label;
-  return (
+  // The row is a button, so "Background" for a foreground Bash call sits beside it (web LiveWorkEntryTimelineRow).
+  const payload = row.entry.structuredPayload;
+  const foregroundCommand = row.active && payload?.type === "command_execution" && payload.status === "running" ? payload : null;
+  const live = (
     <Press onPress={() => ctx.toggleGroup(row.groupId)} hitSlop={ROW_HIT_SLOP} accessibilityRole="button" accessibilityState={{ expanded: row.expanded }}>
       {thoughtLine ? (
         <View style={[styles.entryHead, { alignItems: "flex-start" }]}>
-          <RowIcon name={BrainIcon} color={p.muted} nested={false} opacity={0.8} />
+          <RowIcon name={BrainIcon} color={p.muted} nested={false} topAligned />
           <Text numberOfLines={4} style={[styles.entryLabel, type.row, { color: p.muted }]}>{thoughtPreviewText(thoughtLine, "Thought")}</Text>
         </View>
       ) : null}
       <View style={styles.entryHead}>
-        <RowIcon name={TOOL_ICON[workEntryIconName(row.entry)]} color={failed ? failedToolIconColor(p.danger) : p.muted} nested={false} opacity={failed ? 1 : 0.8} />
+        <RowIcon name={TOOL_ICON[workEntryIconName(row.entry)]} color={failed ? failedToolIconColor(p.danger) : p.muted} nested={false} />
         <Shine active={row.active && !failed} style={{ flex: 1 }}>
           <Text numberOfLines={1} style={[type.row, { color: p.muted }]}>{text}</Text>
         </Shine>
       </View>
     </Press>
   );
+  return foregroundCommand ? <WithBackground itemId={foregroundCommand.id} kind="command">{live}</WithBackground> : live;
 });
 
 /** "Thinking" while the turn has nothing newer to show; opens the failed group it stands for. */
@@ -425,7 +477,7 @@ export const ThinkingRow = memo(function ThinkingRow({ row }: { row: Row<"thinki
   const ctx = useTimelineCtx();
   const body = (
     <View style={styles.entryHead}>
-      <RowIcon name={BrainIcon} color={p.muted} nested={false} opacity={0.8} />
+      <RowIcon name={BrainIcon} color={p.muted} nested={false} />
       <Shine active style={{ flex: 1 }}>
         <Text numberOfLines={1} style={[type.row, { color: p.muted }]}>{row.label ?? "Thinking"}</Text>
       </Shine>
@@ -465,7 +517,7 @@ const styles = StyleSheet.create({
   reasoning: { gap: 12, paddingHorizontal: 2, paddingVertical: 4 },
   questions: { marginLeft: 28, marginTop: 8, gap: 8 },
   answerFiles: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  panel: { gap: 8, marginTop: 2, marginBottom: 6, paddingBottom: 8 },
+  panel: { marginTop: 2, marginBottom: 6, paddingBottom: 8 },
   pathRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
   diff: { maxHeight: 384, borderRadius: 6, borderWidth: 1, paddingVertical: 4 },
   outputFrame: { borderRadius: 6, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 6 },

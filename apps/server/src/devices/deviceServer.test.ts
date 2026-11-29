@@ -186,8 +186,7 @@ test("the device listener checks every request and serves only the device routes
     assert.equal((await fetch(`${r.dev}/api/sessions`, { headers: bearer(token) })).status, 200);
     // Device management and Mac-only routes stay on the web listener.
     for (const p of [
-      "/api/devices", "/api/devices/pairing", "/api/mobile/apk", "/api/pick-folder", "/api/file?path=/etc/hosts",
-      "/api/file/raw?path=/etc/hosts", "/api/file/tree?root=/etc&dir=", "/",
+      "/api/devices", "/api/devices/pairing", "/api/mobile/apk", "/api/pick-folder", "/",
     ]) {
       assert.equal((await fetch(`${r.dev}${p}`, { headers: bearer(token) })).status, 404, p);
     }
@@ -394,7 +393,7 @@ test("an android token reaches the conversation search and nothing else of the s
   }
 });
 
-test("a phone token reaches the session management's routes and the web's own checks answer; the sidebar's arrangement routes stay closed", async () => {
+test("a phone token reaches the session management's routes and the web's own checks answer; the sidebar's arrangement routes answer with the web's own checks too", async () => {
   const r = await rig();
   try {
     const phone = r.store.create("phone");
@@ -404,14 +403,38 @@ test("a phone token reaches the session management's routes and the web's own ch
     assert.equal((await put("/api/session-chosen")).status, 400);
     assert.equal((await fetch(`${r.dev}/api/session-chosen`, { method: "PUT", body: "{}", headers: { "content-type": "application/json" } })).status, 401, "no token");
     assert.equal((await fetch(`${r.dev}/api/session-candidates?q=a`, { headers: bearer(phone.token) })).status, 200);
-    // Pin, archive and project moves are the sidebar's, not the session table's.
-    for (const p of ["/api/session-pin", "/api/session-pins", "/api/session-archive", "/api/session-project", "/api/session-order"]) assert.equal((await put(p)).status, 404, p);
+    // Pin, archive and project moves are the sidebar menu's (6za): open, and the handler's validation answers, not the listener's 404.
+    for (const p of ["/api/session-pin", "/api/session-pins", "/api/session-archive", "/api/session-archive-order", "/api/session-project", "/api/session-order"]) assert.notEqual((await put(p)).status, 404, p);
   } finally {
     await r.close();
   }
 });
 
-test("a phone token reads a picture file's bytes through GET /api/file/raw and no other file", async () => {
+test("a phone token creates, renames and deletes a Group, and the web's list follows (the drawer's Group menu)", async () => {
+  const r = await rig();
+  try {
+    const phone = r.store.create("phone");
+    const h = { ...bearer(phone.token), "content-type": "application/json" };
+    const list = async () => ((await (await fetch(`${r.dev}/api/projects`, { headers: h })).json()) as { projects: { id: string; name: string }[] }).projects;
+    const created = await fetch(`${r.dev}/api/projects`, { method: "POST", headers: h, body: JSON.stringify({ name: "Scratch" }) });
+    assert.equal(created.status, 200);
+    const { id } = ((await created.json()) as { project: { id: string } }).project;
+    assert.deepEqual((await list()).map((p) => p.name), ["Scratch"]);
+    const renamed = await fetch(`${r.dev}/api/projects/${encodeURIComponent(id)}`, { method: "PATCH", headers: h, body: JSON.stringify({ name: "Renamed" }) });
+    assert.equal(renamed.status, 200);
+    assert.deepEqual((await list()).map((p) => p.name), ["Renamed"]);
+    const preview = await fetch(`${r.dev}/api/session-delete/preview`, { method: "POST", headers: h, body: JSON.stringify({ targets: [] }) });
+    assert.equal((await fetch(`${r.dev}/api/projects/${encodeURIComponent(id)}`, { method: "DELETE", headers: bearer(phone.token) })).status, 200);
+    assert.deepEqual(await list(), []);
+    // A path with a second segment or the order route's own name is not a project.
+    assert.equal((await fetch(`${r.dev}/api/projects/${id}/x`, { method: "DELETE", headers: h })).status, 404);
+    assert.equal((await fetch(`${r.dev}/api/projects/order`, { method: "DELETE", headers: h })).status, 404);
+  } finally {
+    await r.close();
+  }
+});
+
+test("a phone token reads files, folders and picture bytes through GET /api/file, /api/file/raw and /api/file/tree", async () => {
   const r = await rig();
   try {
     const phone = r.store.create("phone");
@@ -435,9 +458,19 @@ test("a phone token reads a picture file's bytes through GET /api/file/raw and n
     assert.equal((await raw(path.join(r.dir, "gone.png"))).status, 404, "the web's own answer for a missing file");
     // No token, other file types, and the file routes that read text or folders.
     assert.equal((await raw(png, {})).status, 401);
-    assert.equal((await raw(txt)).status, 404);
-    for (const route of [`/api/file?path=${encodeURIComponent(png)}`, `/api/file/tree?root=${encodeURIComponent(r.dir)}&dir=`]) {
-      assert.equal((await fetch(`${r.dev}${route}`, { headers: h })).status, 404, route);
+    // Any file type, the text view and a folder listing answer as they do on the web; writes and HEAD do not pass.
+    const text = await raw(txt);
+    assert.equal(text.status, 200);
+    assert.equal(await text.text(), "text");
+    const view = await fetch(`${r.dev}/api/file?path=${encodeURIComponent(txt)}`, { headers: h });
+    assert.equal(view.status, 200);
+    assert.equal((await view.json()).kind, "text");
+    const tree = await fetch(`${r.dev}/api/file/tree?root=${encodeURIComponent(r.dir)}&dir=`, { headers: h });
+    assert.equal(tree.status, 200);
+    assert.ok((await tree.json()).entries.some((e: { name: string }) => e.name === "note.txt"));
+    assert.equal((await fetch(`${r.dev}/api/file?path=${encodeURIComponent(txt)}`, { headers: {} })).status, 401);
+    for (const route of [`/api/file?path=${encodeURIComponent(txt)}`, `/api/file/raw?path=${encodeURIComponent(txt)}`, `/api/file/tree?root=${encodeURIComponent(r.dir)}&dir=`]) {
+      for (const method of ["HEAD", "POST", "PUT", "DELETE"]) assert.equal((await fetch(`${r.dev}${route}`, { method, headers: h })).status, 404, `${method} ${route}`);
     }
     // The blob route passes to the web's handler, whose own checks refuse a file that is no transcript.
     const notTranscript = await fetch(`${r.dev}/api/file/blob?path=${encodeURIComponent(png)}&offset=0&pointer=${encodeURIComponent("$.a.data")}`, { headers: h });
@@ -490,7 +523,7 @@ test("a desktop token reaches what the web listener serves except device managem
     const phone = r.store.create("phone");
     const other = r.store.create("other");
     const h = bearer(desk.token);
-    // The page itself, its API and file reads (the phone gets none of these).
+    // The page itself, its API and file reads (the phone gets the API's file reads, not the page).
     for (const [p, status] of [["/", 200], ["/healthz", 200], ["/api/sessions", 200], ["/api/session-candidates", 200], ["/api/mobile/app", 200]] as const) {
       assert.equal((await fetch(`${r.dev}${p}`, { headers: h })).status, status, p);
       // A phone gets the list, and the sessions outside it for its session management (ANDROID_MANAGE_ROUTES).

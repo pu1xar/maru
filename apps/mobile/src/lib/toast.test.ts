@@ -23,5 +23,4 @@ test("a toast closes itself after the web's timeout, a loading one stays", async
   assert.equal(toasts().some((x) => x.id === shown), false);
   assert.equal(toasts().some((x) => x.id === loading), true);
   closeToast(loading);
-  assert.equal(TOAST_TIMEOUT_MS, 5000);
 });

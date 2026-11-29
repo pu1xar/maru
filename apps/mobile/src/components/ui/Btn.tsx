@@ -1,13 +1,14 @@
 // The web's Button (components/ui/button.tsx) for the variants and sizes the chrome uses. A border
-// of 1, the control radius, font-medium, 64% opacity while disabled; the web's inset highlight and
-// 5% shadow have no React Native form and are left out. The touch target is 44 around a smaller
-// button (the web's pointer-coarse hit area).
+// of 1 (the outline variants in the 3:1 control border, border-control-border), the control radius, font-medium, 64% opacity while disabled; the web's inset highlight and
+// 5% shadow have no React Native form and are left out. The touch target is 48 around a smaller
+// button (the web's pointer-coarse hit area, at Material's size). The destructive fill is the error
+// color darkened until the white text reaches 4.5:1 (lib/chromeColors.ts destructiveFillFor).
 import type { ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { Text } from "./Text.tsx";
 import { usePalette } from "../../theme.ts";
 import { Press } from "../Press.tsx";
-import { CONTROL_RADIUS, ui } from "./metrics.ts";
+import { CONTROL_RADIUS, TOUCH_TARGET, slopTo, ui } from "./metrics.ts";
 import { useChrome } from "./useChrome.ts";
 
 export type BtnVariant = "default" | "outline" | "destructive" | "destructive-outline" | "ghost" | "ghost-muted";
@@ -39,18 +40,20 @@ export function Btn(props: {
   const size = SIZE[props.size ?? "default"];
   const look = {
     default: { bg: p.accent, border: p.accent, fg: p.onAccent },
-    outline: { bg: c.outlineFill, border: c.input, fg: p.text },
-    destructive: { bg: p.danger, border: p.danger, fg: c.onDestructive },
-    "destructive-outline": { bg: c.outlineFill, border: c.input, fg: c.errorForeground },
+    outline: { bg: c.outlineFill, border: c.controlBorder, fg: p.text },
+    destructive: { bg: c.destructiveFill, border: c.destructiveFill, fg: c.onDestructive },
+    "destructive-outline": { bg: c.outlineFill, border: c.controlBorder, fg: c.errorForeground },
     ghost: { bg: "transparent", border: "transparent", fg: p.text },
     "ghost-muted": { bg: "transparent", border: "transparent", fg: p.muted },
   }[variant];
   const off = props.disabled || props.busy;
+  // A button with a label is wider than the target; only its height (and an icon button's width) needs the slop.
+  const slop = props.size === "icon" ? slopTo(36, size.minHeight) : { ...slopTo(TOUCH_TARGET, size.minHeight), left: 4, right: 4 };
   return (
     <Press
       onPress={props.onPress}
       disabled={off}
-      hitSlop={props.size === "xs" ? 8 : 4}
+      hitSlop={slop}
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityState={{ disabled: !!off, busy: !!props.busy }}

@@ -3,7 +3,7 @@
 // Settings (화면); a session's own choice is kept per session. Both stay in this browser's
 // localStorage, like the other display preferences (displayPrefs.ts). The terminal mode's text
 // size lives here too (its font is the monospace font, displayPrefs.ts).
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import {
   DEFAULT_MODE_KEY,
@@ -103,11 +103,15 @@ export function useViewMode(sessionKey: string): [ViewMode, (mode: ViewMode) => 
   const own = useSyncExternalStore(subscribe, () => sessionSnapshot(sessionKey));
   const { defaultMode } = useTerminalPrefs();
   const mode = resolveViewMode(own, defaultMode);
-  const setMode = (next: ViewMode) => {
-    sessionModes.set(sessionKey, next);
-    write(SESSION_MODE_PREFIX + sessionKey, next);
-    notify();
-  };
+  // Stable per session, so the conversation's memoized header keeps it across streaming updates.
+  const setMode = useCallback(
+    (next: ViewMode) => {
+      sessionModes.set(sessionKey, next);
+      write(SESSION_MODE_PREFIX + sessionKey, next);
+      notify();
+    },
+    [sessionKey],
+  );
   return [mode, setMode];
 }
 

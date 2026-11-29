@@ -14,20 +14,26 @@ import {
 } from "../../../../web/src/components/terminal/terminalModel.ts";
 import type { SentAttachment } from "../../../../web/src/lib/composerAttachments.logic.ts";
 import { terminalAttachmentLabel } from "../../../../web/src/lib/composerAttachments.logic.ts";
+import { useReduceMotion } from "../../lib/useReduceMotion.ts";
 import { TerminalMarkdown } from "./TerminalMarkdown.tsx";
+import { useFileOpen } from "../files/FileOpenContext.ts";
 import { Cells, Prefixed, R, Selectable, T, TextRole, useTerm, type Role } from "./term.tsx";
 
 const STEP_GLYPH: Record<OrchestrationV2PlanStep["status"], string> = { completed: "✔", running: "◼", pending: "◻" };
 
-/** A running call blinks (index.css term-blink: opacity 1 to 0.25, two steps a second). */
+/** A running call blinks (index.css term-blink: opacity 1 to 0.25, two steps a second), and stays solid under the phone's reduce motion (the web's prefers-reduced-motion). */
 function useBlink(on: boolean): boolean {
   const [low, setLow] = useState(false);
+  const reduce = useReduceMotion();
   useEffect(() => {
-    if (!on) return;
+    if (!on || reduce) {
+      setLow(false);
+      return;
+    }
     const t = setInterval(() => setLow((v) => !v), 500);
     return () => clearInterval(t);
-  }, [on]);
-  return on && low;
+  }, [on, reduce]);
+  return on && !reduce && low;
 }
 
 function toneRole(tone: ToolTone): Role {
@@ -143,17 +149,30 @@ function Tappable({ label, onOpen, children }: { label: string; onOpen: () => vo
   );
 }
 
-function SentAttachments({ attachments }: { attachments: readonly SentAttachment[] }) {
+/** `⎿  [Image #1] name` lines under a message's `❯` line, in the text column (index.css .term-sent-attachments: grid-column 2). */
+export function SentAttachments({ attachments }: { attachments: readonly SentAttachment[] }) {
+  const { cellW } = useTerm();
+  const open = useFileOpen();
   if (attachments.length === 0) return null;
   let images = 0;
   let files = 0;
   return (
-    <View style={{ paddingLeft: 0 }}>
+    <View style={{ paddingLeft: 2 * cellW }}>
       {attachments.map((a) => {
         const label = a.kind === "image" ? terminalAttachmentLabel("image", ++images, a.name) : terminalAttachmentLabel("file", ++files, a.name);
+        const text = `⎿  ${a.kind === "image" ? `${label} ${a.name}` : label}`;
+        // A file with a path opens in the Files panel (web TerminalSentAttachments).
+        const path = a.path;
+        if (path && open && a.url === null) {
+          return (
+            <Pressable key={a.key} accessibilityRole="button" accessibilityLabel={`Open ${a.name}`} onPress={() => open({ path })} hitSlop={{ top: 6, bottom: 6 }}>
+              <T c="dim" underline>{text}</T>
+            </Pressable>
+          );
+        }
         return (
           <T key={a.key} c="dim">
-            {`⎿  ${a.kind === "image" ? `${label} ${a.name}` : label}`}
+            {text}
           </T>
         );
       })}
@@ -179,12 +198,13 @@ export const Block = memo(function Block(props: BlockProps) {
   switch (block.kind) {
     case "user":
       return (
-        <View>
+        // The attachment lines sit inside the user line's background, as the web's `.term-user` holds them.
+        <View style={{ backgroundColor: tokens.userBg, paddingRight: cellW }}>
           <Pressable
             delayLongPress={350}
             onLongPress={props.onUserMenu ? () => props.onUserMenu?.(block.text) : undefined}
             accessibilityLabel="Your message"
-            style={[styles.row, { backgroundColor: tokens.userBg, paddingRight: cellW }]}
+            style={styles.row}
           >
             <Cells n={2}>
               <T c="dim">{"❯ "}</T>
@@ -239,8 +259,9 @@ export const Block = memo(function Block(props: BlockProps) {
       );
       return (
         <View>
-          <View style={[styles.row, blink ? { opacity: 0.25 } : null]}>
-            <Cells n={2}>
+          <View style={styles.row}>
+            {/* Only the bullet blinks (index.css: the blink class sits on the bullet, not the call). */}
+            <Cells n={2} style={blink ? { opacity: 0.25 } : null}>
               <T c={toneRole(block.tone)}>{"⏺ "}</T>
             </Cells>
             <View style={styles.fill}>
@@ -317,7 +338,7 @@ export const Block = memo(function Block(props: BlockProps) {
           {block.summary ? (
             <View>
               <Prefixed n={2} mark="⏺ " role="strong">
-                <T c="strong">Compact summary</T>
+                <T>Compact summary</T>
               </Prefixed>
               <Rows rows={block.summary.split("\n").map((t) => ({ k: "text" as const, segs: [{ t }] }))} columns={columns} />
             </View>

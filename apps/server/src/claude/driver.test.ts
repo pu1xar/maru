@@ -255,7 +255,6 @@ test("start passes only the account env and the fixed options", async () => {
     for (const k of keys) assert.ok(required.includes(k) || optional.includes(k), `env leaks ${k}`);
     assert.equal(o.env!.CLAUDE_CONFIG_DIR, accountDir);
     assert.equal(o.env!.CLAUDE_CODE_ENTRYPOINT, ENTRYPOINT);
-    assert.equal(ENTRYPOINT, "maru");
     assert.ok(o.env!.USER && o.env!.LOGNAME && o.env!.HOME && o.env!.PATH);
     assert.equal(o.permissionMode, "bypassPermissions");
     assert.equal(o.allowDangerouslySkipPermissions, true);

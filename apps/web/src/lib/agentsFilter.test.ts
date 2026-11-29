@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { agentDone, visibleAgents } from "./agentsFilter.ts";
+import { agentDone, nextAgentsLimit, visibleAgents } from "./agentsFilter.ts";
 
 const a = (id: string, status: string, parentAgentId: string | null = null, settling?: string) => ({ id, status, parentAgentId, settling });
 
@@ -21,4 +21,9 @@ test("a finished parent stays while one of its subagents shows", () => {
 test("off shows everything", () => {
   const list = [a("1", "completed"), a("2", "running")];
   assert.deepEqual(visibleAgents(list, false), { shown: list, hidden: 0 });
+});
+
+test("the activity list draws 30 rows more each time, up to the total", () => {
+  assert.equal(nextAgentsLimit(960, 982), 982);
+  assert.equal(nextAgentsLimit(30, 10), 10);
 });

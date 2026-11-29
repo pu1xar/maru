@@ -273,6 +273,92 @@ test("placing or pinning an archived session takes it out of the archive; unlist
   assert.equal(st.archivedOf("claude", "b"), null);
 });
 
+/** The archived sessions of `st` among `keys`, top first. */
+function archiveOrderOf(st: ProjectStore, keys: string[]): string[] {
+  const place = (k: string) => {
+    const [provider, id] = k.split(":") as ["claude" | "codex", string];
+    return st.archivePositionOf(provider, id);
+  };
+  return keys.filter((k) => place(k) !== null).sort((a, b) => place(a)! - place(b)!);
+}
+
+test("a session archived now goes to the top of the archive; unarchiving drops its place", () => {
+  const st = new ProjectStore(":memory:");
+  st.archive("claude", "a", true);
+  st.archive("claude", "b", true);
+  st.archive("codex", "c", true);
+  assert.deepEqual(archiveOrderOf(st, ["claude:a", "claude:b", "codex:c"]), ["codex:c", "claude:b", "claude:a"]);
+  st.orderArchive(["claude:a", "codex:c", "claude:b"]);
+  st.archive("claude", "d", true);
+  assert.deepEqual(archiveOrderOf(st, ["claude:a", "claude:b", "codex:c", "claude:d"]), ["claude:d", "claude:a", "codex:c", "claude:b"]);
+  st.archive("claude", "a", false);
+  assert.equal(st.archivePositionOf("claude", "a"), null);
+  st.archive("claude", "a", true);
+  assert.equal(archiveOrderOf(st, ["claude:a", "claude:b", "codex:c", "claude:d"])[0], "claude:a");
+});
+
+test("orderArchive orders the listed sessions, archives the ones not there yet, leaves the rest alone and survives a restart", () => {
+  const file = tmpFile();
+  const a = new ProjectStore(file);
+  const p = a.create({ name: "P" });
+  a.placeSessions(p.id, ["claude:x"]);
+  a.pin("claude", "x", true);
+  a.archive("claude", "a", true);
+  a.archive("claude", "b", true);
+  const at = a.archivedOf("claude", "a");
+  const changes: string[][] = [];
+  a.onChange((c) => {
+    if (c.kind === "assignments") changes.push(c.keys);
+  });
+  // `x` is in a Group and pinned: it is archived in place and keeps both.
+  a.orderArchive(["claude:b", "claude:x", "claude:a"]);
+  assert.deepEqual(changes, [["claude:b", "claude:x", "claude:a"]]);
+  assert.deepEqual(archiveOrderOf(a, ["claude:a", "claude:b", "claude:x"]), ["claude:b", "claude:x", "claude:a"]);
+  assert.equal(a.archivedOf("claude", "a"), at, "an archived session keeps its archive time");
+  assert.equal(typeof a.archivedOf("claude", "x"), "number");
+  assert.equal(a.projectOf("claude", "x"), p.id);
+  assert.equal(a.pinOf("claude", "x"), 0);
+  a.close();
+  const b = new ProjectStore(file);
+  assert.deepEqual(archiveOrderOf(b, ["claude:a", "claude:b", "claude:x"]), ["claude:b", "claude:x", "claude:a"]);
+  // A listed subset: the others keep their places.
+  b.orderArchive(["claude:a", "claude:b"]);
+  assert.equal(b.archivePositionOf("claude", "x"), 1);
+  assert.deepEqual(archiveOrderOf(b, ["claude:a", "claude:b"]), ["claude:a", "claude:b"]);
+  b.close();
+});
+
+test("orderArchive rejects bad keys and writes nothing", () => {
+  const st = new ProjectStore(":memory:");
+  st.archive("claude", "a", true);
+  const before = st.archivePositionOf("claude", "a");
+  for (const keys of [[], ["claude:a", "claude:a"], ["nope:a"], "claude:a", [1]]) {
+    assert.throws(() => st.orderArchive(keys as string[]), (e: unknown) => e instanceof ProjectError && e.status === 400);
+  }
+  assert.equal(st.archivePositionOf("claude", "a"), before);
+});
+
+test("a database from before the archive had its own order gets one: archive time, newest first, and the migration runs once", () => {
+  const file = tmpFile();
+  const raw = new DatabaseSync(file);
+  raw.exec(`CREATE TABLE session_archive (session_key TEXT PRIMARY KEY, archived_at INTEGER NOT NULL)`);
+  const ins = raw.prepare("INSERT INTO session_archive (session_key, archived_at) VALUES (?, ?)");
+  ins.run("claude:old", 100);
+  ins.run("claude:new", 300);
+  ins.run("codex:mid", 200);
+  raw.close();
+  const a = new ProjectStore(file);
+  assert.deepEqual(archiveOrderOf(a, ["claude:old", "claude:new", "codex:mid"]), ["claude:new", "codex:mid", "claude:old"]);
+  assert.equal(a.archivedOf("claude", "new"), 300);
+  a.orderArchive(["claude:old", "claude:new", "codex:mid"]);
+  a.archive("claude", "fresh", true);
+  a.close();
+  // A second open does not flatten what the user ordered.
+  const b = new ProjectStore(file);
+  assert.deepEqual(archiveOrderOf(b, ["claude:old", "claude:new", "codex:mid", "claude:fresh"]), ["claude:fresh", "claude:old", "claude:new", "codex:mid"]);
+  b.close();
+});
+
 test("archive rejects bad input", () => {
   const st = new ProjectStore(":memory:");
   const bad: [() => unknown, RegExp][] = [

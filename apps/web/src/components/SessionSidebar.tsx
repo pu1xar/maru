@@ -14,7 +14,7 @@
 // (components/split/paneDnd.tsx WorkspaceDndContext), shared with the split view, which takes rows
 // dropped on its panes; this list hears it with useDndMonitor and handles only its own rows
 // dropped on its own folders and rows. 보관함 (DESIGN.md 6d) is the last folder: archived sessions
-// show there only, folded until opened, and a row dragged onto it is archived. T3's other thread actions (settle, snooze, new thread)
+// show there only, folded until opened, and a row dragged onto it is archived; its rows have their own order, with the same drop line between rows. T3's other thread actions (settle, snooze, new thread)
 // have no counterpart yet, so their controls are left out. The foot is one block: T3's settings
 // item under the account usage; the dashboard, the split view and the terminal group (a head row
 // with the shells under it) sit under the search row.
@@ -88,6 +88,7 @@ import {
 } from "~/model";
 import {
   archiveSession,
+  orderArchive,
   assignSession,
   chooseSession,
   moveSession,
@@ -98,7 +99,7 @@ import {
   resumeCommand,
 } from "~/projectsApi";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { closeSettings, openSettings } from "~/lib/settingsRoute";
+import { closeSettings, openSettings, useMainRoute } from "~/lib/settingsRoute";
 import { focusLeanWindow, useLeanKeys } from "~/lib/leanWindow";
 import { closeDashboard, openDashboard, useDashboardOpen } from "~/lib/dashboardRoute";
 import { closePanesView, openPanesView, usePanesView } from "~/lib/panesRoute";
@@ -204,6 +205,8 @@ interface RowMenu {
 
 export function SessionSidebar(props: SessionSidebarProps) {
   const { isMobile, setOpenMobile } = useSidebar();
+  // The Settings row is the current page while the settings screen shows.
+  const settingsShown = useMainRoute().view === "settings";
   const select = (key: string) => {
     props.onSelect(key);
     // On phones the list is a sheet over the session; picking one reveals it.
@@ -364,6 +367,10 @@ export function SessionSidebar(props: SessionSidebarProps) {
       archiveSession({ provider, id: plan.key.slice(sep + 1), archived: true }).catch((err: unknown) =>
         reportProjectFailure("Could not move to Archive", err),
       );
+      return;
+    }
+    if (plan.kind === "archiveOrder") {
+      orderArchive({ keys: plan.keys }).catch((err: unknown) => reportProjectFailure("Could not reorder", err));
       return;
     }
     const write =
@@ -605,7 +612,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
         <UsageFooter className="min-w-0" />
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton onClick={() => openSettings()}>
+            <SidebarMenuButton isActive={settingsShown} aria-current={settingsShown ? "page" : undefined} onClick={() => openSettings()}>
               <SettingsIcon />
               <span>Settings</span>
             </SidebarMenuButton>

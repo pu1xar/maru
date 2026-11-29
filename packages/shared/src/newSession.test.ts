@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   canStartNewSession,
   chooseNewSessionAccount,
-  NEW_SESSION_MODELS,
   newSessionFolders,
   parseNewSessionMemory,
   providerAccounts,
@@ -46,5 +45,4 @@ test("memory round-trips and drops what does not fit", () => {
   assert.deepEqual(parseNewSessionMemory(JSON.parse(JSON.stringify(m))), m);
   assert.deepEqual(parseNewSessionMemory({ provider: "gpt", account: { claude: 3 }, cwd: 7 }), { account: {} });
   assert.deepEqual(parseNewSessionMemory(null), {});
-  assert.deepEqual(NEW_SESSION_MODELS.claude[0], { value: "", label: "Default" });
 });

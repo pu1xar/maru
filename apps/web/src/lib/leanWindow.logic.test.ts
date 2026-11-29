@@ -97,10 +97,9 @@ test("sizes: kept per session, tiny or malformed values are ignored", () => {
 });
 
 test("closesLeanWindow: only a session now in a pane closes the window", async () => {
-  const { closesLeanWindow, SESSION_DRAG_TYPE } = await import("./leanWindow.logic.ts");
+  const { closesLeanWindow } = await import("./leanWindow.logic.ts");
   assert.equal(closesLeanWindow("placed"), true);
   assert.equal(closesLeanWindow("focused"), true);
   assert.equal(closesLeanWindow("noRoom"), false);
   assert.equal(closesLeanWindow("none"), false);
-  assert.equal(SESSION_DRAG_TYPE, "application/x-maru-session");
 });

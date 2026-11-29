@@ -173,6 +173,7 @@ export function NewSessionSheet(props: {
       <View style={styles.selects}>
         <View style={styles.cell}>
           <SelectField
+            hideIndicator
             label="Account"
             value={chosenAccount}
             options={providerAccounts(accounts, provider).map((a) => ({ value: a.id, label: a.id }))}
@@ -181,10 +182,11 @@ export function NewSessionSheet(props: {
           />
         </View>
         <View style={styles.cell}>
-          <SelectField label="Model" value={model} options={NEW_SESSION_MODELS[provider].map((m) => ({ value: m.value, label: m.label }))} onChange={setModel} />
+          <SelectField hideIndicator label="Model" value={model} options={NEW_SESSION_MODELS[provider].map((m) => ({ value: m.value, label: m.label }))} onChange={setModel} />
         </View>
         <View style={styles.cell}>
           <SelectField
+            hideIndicator
             label="Group"
             value={projectId ?? ""}
             options={[...props.projects.map((g) => ({ value: g.id, label: g.name })), { value: "", label: "Unsorted" }]}

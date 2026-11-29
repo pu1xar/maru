@@ -11,8 +11,8 @@ import {
   type FolderDot,
   type SessionActivity,
 } from "../../../web/src/components/sessionActivity.logic.ts";
-import { foldKeyOf, isGroupFolded, moveInOrder, sortProjects, type ProviderFilter, type SessionGroup } from "../../../web/src/model.ts";
-import { fiveHourWindow, shortAccount, usageSummary, weeklyWindow } from "../../../web/src/lib/usageFormat.ts";
+import { archiveSessionKeys, foldKeyOf, isGroupFolded, moveInOrder, placeKeyOf, sortProjects, type ProviderFilter, type SessionGroup } from "../../../web/src/model.ts";
+import { USAGE_STATUS_TEXT, fiveHourWindow, footerWindows, shortAccount, usageSummary, weeklyWindow, windowLine } from "../../../web/src/lib/usageFormat.ts";
 import { activityMark, type SessionMark } from "./sessionMark.ts";
 import type { BadgeVariant } from "./sidebarColors.ts";
 
@@ -94,6 +94,20 @@ export function groupMoves(projects: readonly Project[], projectId: string): { u
   return { up: moveInOrder(order, projectId, -1), down: moveInOrder(order, projectId, 1) };
 }
 
+/**
+ * The body of `PUT /api/session-archive-order` for an archived session moved one place up or down
+ * (every archived session in Archive's order, filters aside), or null at that end. The server's
+ * order, the web's `compareArchiveOrder`, is the one the drawer shows.
+ */
+export function archiveMoves(
+  sessions: Iterable<SessionSummary>,
+  sessionKey: string,
+): { up: string[] | null; down: string[] | null } {
+  const order = archiveSessionKeys(sessions);
+  const key = placeKeyOf(sessionKey);
+  return { up: moveInOrder(order, key, -1), down: moveInOrder(order, key, 1) };
+}
+
 /** One row's id: a pinned session has a row in Pinned and one in its Group, so its key alone repeats. */
 export function rowIdOf(groupKey: string, sessionKey: string): string {
   return `${groupKey}|${sessionKey}`;
@@ -135,7 +149,18 @@ export interface UsageRow {
   active: boolean;
   stale: boolean;
   summary: string;
+  /** What the web's hover card says, line by line (a phone has no hover: a press shows it). */
+  detail: string[];
   bars: UsageBar[];
+}
+
+/** UsageFooter's tooltip lines: a line per window, then why there is no reading, then the stale note. */
+export function usageDetail(a: AccountUsage, now: number): string[] {
+  const windows = footerWindows(a.windows);
+  const lines = windows.map((w) => windowLine(w, now, a.stale));
+  if (windows.length === 0 || a.status !== "ok") lines.push(a.error ?? (USAGE_STATUS_TEXT[a.status] || "No data"));
+  if (a.stale) lines.push("Data older than 6 hours");
+  return lines;
 }
 
 function toneOf(pct: number): BarTone {
@@ -168,6 +193,7 @@ export function usageRows(snapshot: UsageSnapshot | null, now: number): UsageRow
         active: a.active,
         stale: a.stale,
         summary: usageSummary(a, now),
+        detail: usageDetail(a, now),
         bars,
       };
     });

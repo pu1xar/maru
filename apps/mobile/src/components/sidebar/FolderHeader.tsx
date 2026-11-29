@@ -1,7 +1,7 @@
 // A folder's head row (SessionSidebar.tsx ProjectFolderHeader): its icon (pin for Pinned, archive
 // for Archive, a folder for a Group, a tray for Unsorted), name, the dot of what a folded folder
 // hides, the count of a folded one and the chevron. A press folds or unfolds it for every client; a
-// long press on a Group's header (`onLongPress`) offers its Move up and Move down.
+// long press on a Group's header (`onLongPress`) opens its menu.
 import { createElement } from "react";
 import { StyleSheet, View } from "react-native";
 import { Text } from "../ui/Text.tsx";
@@ -12,6 +12,7 @@ import type { SidebarSection } from "../../lib/sidebarModel.ts";
 import { usePalette } from "../../theme.ts";
 import { type } from "../../typography.ts";
 import { Press } from "../Press.tsx";
+import { ui } from "../ui/metrics.ts";
 import { useSidebarColors } from "./useSidebarColors.ts";
 
 // The web's group header icons (SessionSidebar.tsx).
@@ -43,7 +44,7 @@ export function FolderHeader(props: { section: SidebarSection; first: boolean; o
           {section.group.label}
         </Text>
         {section.dot ? <View style={[styles.dot, { backgroundColor: dotColor[section.dot] }]} /> : null}
-        {section.showCount ? <Text style={[type.small, styles.count, { color: p.muted }]}>{section.group.sessions.length}</Text> : null}
+        {section.showCount ? <Text style={[ui.xs, styles.count, { color: p.muted }]}>{section.group.sessions.length}</Text> : null}
         <ChevronDownIcon size={12} color={p.muted} style={section.folded ? styles.folded : undefined} />
       </Press>
     </View>

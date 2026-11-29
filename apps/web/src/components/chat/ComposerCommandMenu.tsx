@@ -5,11 +5,12 @@
 // components/ui/command.tsx and autocomplete.tsx. Local change: plain listbox elements instead of
 // T3's base-ui Autocomplete (the textarea keeps the focus and moves the highlight, as T3's editor
 // does), one item kind (SessionCommand) with its argument hint after the name and a "skill" badge
-// for a Codex `$skill`, and Korean status lines.
-import type { SessionCommand } from "@maru/shared";
+// for a Codex `$skill`, and Korean status lines. The rows are plain data (CommandMenuRow) so the
+// same drawer also lists the values and flags of a command's argument (composerCommandRows.ts).
 import { memo, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import type { CommandMenuRow } from "./composerCommandRows";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
@@ -19,12 +20,14 @@ export function commandOptionId(listId: string, index: number): string {
 
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
-  items: readonly SessionCommand[];
+  items: readonly CommandMenuRow[];
+  /** The list's accessible name. */
+  label?: string;
   isLoading: boolean;
   error: string | null;
   activeIndex: number;
   onHighlight: (index: number) => void;
-  onSelect: (item: SessionCommand) => void;
+  onSelect: (index: number) => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -50,12 +53,12 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
           ref={listRef}
           id={props.listId}
           role="listbox"
-          aria-label="Commands"
+          aria-label={props.label ?? "Commands"}
           className="max-h-[min(18rem,45dvh)] min-h-0 scroll-py-2 overflow-y-auto p-2"
         >
           {props.items.map((item, index) => (
             <ComposerCommandMenuItem
-              key={`${item.sigil}${item.name}`}
+              key={item.key}
               optionId={commandOptionId(props.listId, index)}
               index={index}
               item={item}
@@ -80,10 +83,10 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   optionId: string;
   index: number;
-  item: SessionCommand;
+  item: CommandMenuRow;
   isActive: boolean;
   onHighlight: (index: number) => void;
-  onSelect: (item: SessionCommand) => void;
+  onSelect: (index: number) => void;
 }) {
   const { item } = props;
   const descriptionRef = useRef<HTMLSpanElement>(null);
@@ -94,7 +97,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     setDescriptionTruncated(props.isActive && !!description && description.scrollWidth > description.clientWidth);
   }, [props.isActive]);
   // A CLI screen maru does not have stays in the list, dimmed, and says why while highlighted.
-  const unsupported = item.handling?.kind === "unsupported" ? item.handling.reason : null;
+  const unsupported = item.unsupported;
 
   return (
     <div
@@ -114,13 +117,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       }}
       // Keeps the focus in the textarea.
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => props.onSelect(item)}
+      onClick={() => props.onSelect(props.index)}
     >
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
-          {item.sigil}
           {item.name}
-          {item.argumentHint ? <span className="font-normal text-secondary-label"> {item.argumentHint}</span> : null}
+          {item.hint ? <span className="font-normal text-secondary-label"> {item.hint}</span> : null}
         </span>
         <Tooltip open={unsupported ? props.isActive : descriptionTruncated}>
           <TooltipTrigger
@@ -131,7 +133,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           </TooltipTrigger>
           <TooltipPopup className="max-w-[min(32rem,80vw)]">{unsupported ?? item.description}</TooltipPopup>
         </Tooltip>
-        {item.sigil === "$" ? (
+        {item.skill ? (
           <Badge className="ms-auto" variant="secondary">
             skill
           </Badge>

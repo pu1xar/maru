@@ -7,16 +7,16 @@
 import type { ModelOption, SessionModelsResponse } from "@maru/shared";
 import { useEffect, useSyncExternalStore } from "react";
 
+import { accountScope } from "./modelOptionsCache.logic.ts";
+
+export { accountScope };
+
 type Listener = () => void;
 
 const byAccount = new Map<string, readonly ModelOption[]>();
 const asked = new Set<string>();
 const listeners = new Set<Listener>();
 
-/** `codex:<account>:<id>` -> `codex:<account>`; the list's scope. */
-export function accountScope(key: string): string {
-  return key.split(":").slice(0, 2).join(":");
-}
 
 export function storeModelOptions(key: string, options: readonly ModelOption[]): void {
   byAccount.set(accountScope(key), options);

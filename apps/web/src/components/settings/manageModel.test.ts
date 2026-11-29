@@ -5,8 +5,6 @@ import {
   DEFAULT_MANAGE_SORT,
   EMPTY_FIELDS,
   EMPTY_FILTER,
-  MANAGE_VIEWS,
-  MANAGE_VIEW_LABEL,
   bulkNoun,
   migrateManageView,
   otherViewsHint,
@@ -15,10 +13,8 @@ import {
   viewMatchCounts,
   dayEnd,
   dayStart,
-  deleteBytesOf,
   deleteOutcome,
   filterOfFields,
-  needsSubtreeBytes,
   unitLabelsOf,
   pruneSelection,
   visibleSelection,
@@ -34,8 +30,12 @@ import {
   rowActive,
   rowDeletable,
   runSequential,
+  deleteBytesOf,
+  needsSubtreeBytes,
+  sessionBytes,
   sessionLevelRows,
   shortAccount,
+  rowSize,
   sliderMaxKb,
   sliderPosToKb,
   sortRows,
@@ -123,8 +123,6 @@ test("viewCounts count the same whole; locked orphans count as locked; unread is
   assert.deepEqual(viewCounts(rows, null, false), { all: null, locked: null, subagents: null, workflows: null, orphans: null });
   assert.equal(unitKindOfView("subagents"), "subagent");
   assert.equal(unitKindOfView("all"), null);
-  for (const v of MANAGE_VIEWS) assert.equal(typeof MANAGE_VIEW_LABEL[v], "string");
-  assert.deepEqual(MANAGE_VIEWS.map((v) => MANAGE_VIEW_LABEL[v]), ["All", "Locked", "Subagents", "Workflows", "Orphans"]);
 });
 
 test("otherViewsHint names the other views that match, in the buttons' order", () => {
@@ -322,6 +320,48 @@ test("filterOfFields: a bound that is not a number or a day stays open, the rest
   assert.equal(f.account, "codex-a");
   assert.equal(f.list, "out");
   assert.equal(filterOfFields("", { ...EMPTY_FIELDS, minKb: "-5" }).minKb, 0);
+});
+
+test("a session's row size is what the delete weighs: the transcript with its subtrees, a Codex thread with its subagent threads", () => {
+  const big = TRASH_THRESHOLD_BYTES + 1;
+  const rows = sessionLevelRows(
+    [
+      session("a", { sizeBytes: 100 }),
+      session("b", { sizeBytes: null }),
+      session("c", { provider: "codex", account: "codex-a", sizeBytes: 100 }),
+      session("c1", { provider: "codex", account: "codex-a", sizeBytes: 40, parentKey: "codex:codex-a:c" }),
+      session("c2", { provider: "codex", account: "codex-a", sizeBytes: 5, parentKey: "codex:codex-a:c1" }),
+    ],
+    [session("d", { sizeBytes: big })],
+    [],
+    { a: 50, b: 9, d: 7 },
+  );
+  const size = (id: string) => rows.map((r) => (r.kind === "session" && r.session.id === id ? r.bytes : undefined)).find((x) => x !== undefined);
+  assert.equal(size("a"), 150, "transcript plus subtree");
+  assert.equal(size("b"), null, "an unknown transcript size stays unknown");
+  assert.equal(size("c"), 145, "the thread plus its subagent threads, nested ones too");
+  assert.equal(size("d"), big + 7);
+  assert.equal(rowSize(rows.find((r) => r.kind === "session" && r.session.id === "a")!), 150, "sort, filter and the slider read it");
+  // Before the subtrees are read a Claude session counts its transcript.
+  assert.equal(sessionBytes(session("a", { sizeBytes: 100 }), null, 0), 100);
+});
+
+test("runSequential stops after the item in flight and records the rest as skipped", async () => {
+  let stop = false;
+  const ran: number[] = [];
+  const results = await runSequential(
+    [1, 2, 3, 4],
+    async (n) => {
+      ran.push(n);
+      if (n === 2) stop = true;
+      return n;
+    },
+    String,
+    undefined,
+    () => stop,
+  );
+  assert.deepEqual(ran, [1, 2]);
+  assert.deepEqual(results.map((r) => (r.ok ? "ok" : r.skipped ? "skipped" : "failed")), ["ok", "ok", "skipped", "skipped"]);
 });
 
 test("deleteBytesOf: over the threshold the transcript settles it, under it Claude adds its subtrees and Codex stays unknown", () => {

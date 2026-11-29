@@ -60,13 +60,19 @@ export const CELL = "px-3 py-2 align-middle text-xs";
 export const FIRST_CELL = "pl-3 sm:pl-4";
 export const LAST_CELL = "pr-3 sm:pr-4";
 /**
- * Columns leave as the table (container `manage`) narrows, so the name keeps about 12rem: the id
- * below 45rem, the last update below 39rem (the account column narrows there too), the size below
- * 33rem.
+ * Columns leave as the table (container `manage`) narrows, in the order of what a delete decision
+ * needs least: the id below 45rem, the size below 39rem, the account's name below 33rem (its icon
+ * stays), the last update and the account below 28rem. Below 28rem the account, size and update
+ * move under the name (`NARROW_ONLY`), so the name keeps the width.
  */
 export const HIDE_ID = "@max-[45rem]/manage:hidden";
-export const HIDE_TS = "@max-[39rem]/manage:hidden";
-export const HIDE_SIZE = "@max-[33rem]/manage:hidden";
+export const HIDE_SIZE = "@max-[39rem]/manage:hidden";
+export const HIDE_TS = "@max-[28rem]/manage:hidden";
+export const HIDE_ACCOUNT = "@max-[28rem]/manage:hidden";
+/** The account column's name, which leaves before the column does (the icon and the tooltip stay). */
+export const HIDE_ACCOUNT_NAME = "@max-[33rem]/manage:hidden";
+/** A line shown only where the columns above have folded into the name cell. */
+export const NARROW_ONLY = "hidden @max-[28rem]/manage:flex";
 /** Below 28rem the fixed buttons fold into the row menu, which holds them too. */
 const HIDE_TIGHT = "@max-[28rem]/manage:hidden";
 export const ROW = "hover:bg-muted/20 data-[state=selected]:bg-muted/40";
@@ -92,6 +98,8 @@ function Act(props: {
   destructive?: boolean;
   pressed?: boolean;
   className?: string;
+  /** -1 keeps a button the row menu repeats out of the Tab order. */
+  tabIndex?: number;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -107,6 +115,7 @@ function Act(props: {
             aria-pressed={props.pressed}
             aria-disabled={blocked ? true : undefined}
             className={props.className}
+            tabIndex={props.tabIndex}
             onClick={() => {
               if (!blocked) props.onClick();
             }}
@@ -130,9 +139,15 @@ function LockMark() {
 }
 
 /** The selection box; a row a delete cannot take shows a disabled box with the reason. */
-function SelectBox(props: { label: string; checked: boolean; blocked: string | null; onChange: (on: boolean) => void }) {
+function SelectBox(props: { label: string; checked: boolean; blocked: string | null; onChange: (on: boolean, shift: boolean) => void }) {
   if (!props.blocked) {
-    return <Checkbox aria-label={props.label} checked={props.checked} onCheckedChange={(on) => props.onChange(on)} />;
+    return (
+      <Checkbox
+        aria-label={props.label}
+        checked={props.checked}
+        onCheckedChange={(on, details) => props.onChange(on, (details.event as MouseEvent | KeyboardEvent | undefined)?.shiftKey === true)}
+      />
+    );
   }
   return (
     <Tooltip>
@@ -167,11 +182,20 @@ export function deleteBlock(r: ManageRow): string | null {
   return null;
 }
 
+/** The same reason with the next step, for a tooltip (the menu's detail column keeps the short one). */
+export function deleteBlockHelp(r: ManageRow): string | null {
+  const why = deleteBlock(r);
+  if (why === "Locked") return "Locked because it is in your list. Remove it from the list to delete it";
+  if (why === "Open") return "Open in a running process. Close it to delete it";
+  if (why) return `${why}. Stop that process to delete it`;
+  return null;
+}
+
 export function SessionRowView(props: {
   row: ManageRow;
   now: number;
   selected: boolean;
-  onSelect: (on: boolean) => void;
+  onSelect: (on: boolean, shift: boolean) => void;
   accounts: readonly AccountInfo[];
   actions: SessionRowActions;
 }) {
@@ -189,6 +213,7 @@ export function SessionRowView(props: {
   const path = tildePath(rowPath(r));
   const name = rowName(r);
   const blocked = deleteBlock(r);
+  const blockedHelp = deleteBlockHelp(r);
 
   // A click on the name opens the conversation at once; F2 and the row menu rename it.
   const [editing, setEditing] = useState(false);
@@ -211,26 +236,30 @@ export function SessionRowView(props: {
   // Likewise for the folder dialog: it autofocuses its path field, which the menu must not take back.
   const dialogAfterMenu = useRef(false);
 
-  const label = name ?? id;
+  const label = name ?? id.slice(0, 8);
+  const sizeTip =
+    session && r.kind === "session" && r.bytes != null && session.sizeBytes !== null && r.bytes > session.sizeBytes
+      ? `${session.provider === "codex" ? "Thread" : "Transcript"} ${formatSize(session.sizeBytes)}, ${session.provider === "codex" ? "subagent threads" : "subagents and other files"} ${formatSize(r.bytes - session.sizeBytes)}`
+      : undefined;
   return (
     <tr data-manage-row={r.key} data-state={props.selected ? "selected" : undefined} className={ROW}>
       <td className={cn(CELL, FIRST_CELL, "pr-0")}>
-        <SelectBox label={`Select ${label}`} checked={props.selected} blocked={blocked} onChange={props.onSelect} />
+        <SelectBox label={`Select ${label}`} checked={props.selected} blocked={blockedHelp} onChange={props.onSelect} />
       </td>
-      <td className={CELL}>
+      <td className={cn(CELL, HIDE_ACCOUNT)}>
         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={account}>
           <ProviderIcon provider={provider} />
-          <span className="truncate">{shortAccount(account)}</span>
+          <span className={cn("truncate", HIDE_ACCOUNT_NAME)}>{shortAccount(account)}</span>
         </span>
       </td>
       <td className={CELL}>
         {editing && session ? (
           <InlineName
-            initial={session.name ?? ""}
+            initial={name ?? ""}
             onDone={async (next, byKey) => {
               refocusName.current = byKey;
               setEditing(false);
-              if (next !== null && next.trim() && next.trim() !== (session.name ?? "")) await a.onRename(next.trim());
+              if (next !== null && next.trim() && next.trim() !== (name ?? "")) await a.onRename(next.trim());
             }}
           />
         ) : orphan ? (
@@ -242,6 +271,7 @@ export function SessionRowView(props: {
           <span className="flex min-w-0 items-center gap-1.5">
             <button
               ref={nameButton}
+              data-focus-target
               type="button"
               title={name ?? undefined}
               onClick={() => a.onOpen()}
@@ -259,13 +289,14 @@ export function SessionRowView(props: {
           </span>
         )}
         <FolderLine path={path} />
+        <NarrowMeta provider={provider} account={account} size={rowSize(r)} updated={rowUpdated(r)} now={props.now} />
       </td>
       <td className={cn(CELL, HIDE_ID, "font-mono text-muted-foreground")}>
         <span className="block truncate" title={id}>
           {id.slice(0, 8)}
         </span>
       </td>
-      <td className={cn(CELL, HIDE_SIZE, "text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums")}>
+      <td className={cn(CELL, HIDE_SIZE, "text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums")} title={sizeTip}>
         {formatSize(rowSize(r))}
       </td>
       <td className={cn(CELL, HIDE_TS, "whitespace-nowrap text-muted-foreground tabular-nums")} title={formatWhen(rowUpdated(r))}>
@@ -273,7 +304,7 @@ export function SessionRowView(props: {
       </td>
       <td className={cn(CELL, LAST_CELL)}>
         <div className="flex items-center justify-end gap-1">
-          <Act className={HIDE_TIGHT} label={orphan ? "Delete leftover files permanently" : "Delete"} blocked={blocked} destructive onClick={a.onDelete}>
+          <Act className={HIDE_TIGHT} tabIndex={-1} label={orphan ? "Delete leftover files permanently" : "Delete"} blocked={blockedHelp} destructive onClick={a.onDelete}>
             <Trash2Icon />
           </Act>
           <Menu
@@ -288,7 +319,7 @@ export function SessionRowView(props: {
             }}
           >
             <Tooltip>
-              <TooltipTrigger render={<MenuTrigger render={<Button size="icon-xs" variant="ghost-muted" aria-label={`${label} actions`} />} />}>
+              <TooltipTrigger render={<MenuTrigger render={<Button size="icon-xs" variant="ghost-muted" data-focus-target={session ? undefined : ""} aria-label={`${label} actions`} />} />}>
                 <MoreHorizontalIcon />
               </TooltipTrigger>
               <TooltipPopup side="top">Actions</TooltipPopup>
@@ -316,6 +347,7 @@ export function SessionRowView(props: {
                   <MenuItem onClick={a.onToggleList}>
                     {inList ? <ListMinusIcon /> : <ListPlusIcon />}
                     {inList ? "Remove from list" : "Add to list"}
+                    <MenuItemDetail>{inList ? "Unlocks it" : "Locks it"}</MenuItemDetail>
                   </MenuItem>
                   {a.units?.subagent ? (
                     <MenuItem onClick={() => a.onShowUnits("subagent")}>
@@ -378,8 +410,8 @@ export function SessionRowView(props: {
 }
 
 /**
- * Rename in place: Enter saves, Escape or leaving the box cancels (the dashboard's way).
- * `byKey` tells a key from a click elsewhere, which has focus going somewhere of its own.
+ * Rename in place: Enter or leaving the box saves, Escape cancels. `byKey` tells a key from a click
+ * elsewhere, which has focus going somewhere of its own. An unchanged name saves nothing.
  */
 function InlineName({ initial, onDone }: { initial: string; onDone: (name: string | null, byKey: boolean) => void }) {
   const [value, setValue] = useState(initial);
@@ -405,9 +437,21 @@ function InlineName({ initial, onDone }: { initial: string; onDone: (name: strin
           finish(null, true);
         }
       }}
-      onBlur={() => finish(null, false)}
+      onBlur={() => finish(value, false)}
       className="h-6 w-full rounded-md border border-ring bg-background px-1.5 text-sm text-foreground outline-none"
     />
+  );
+}
+
+/** Below the folded columns: the account, size and last update a narrow row still shows under its name. */
+function NarrowMeta(props: { provider: "claude" | "codex"; account: string; size: number | null; updated: number; now: number }) {
+  return (
+    <div className={cn(NARROW_ONLY, "items-center gap-1.5 text-xs text-muted-foreground")}>
+      <ProviderIcon provider={props.provider} />
+      <span className="truncate" title={props.account}>
+        {[shortAccount(props.account), formatSize(props.size), relativeTime(props.updated, props.now)].join(", ")}
+      </span>
+    </div>
   );
 }
 
@@ -421,6 +465,10 @@ export type { UnitLabel };
 export function UnitRowView(props: {
   unit: UnitRow;
   now: number;
+  selected: boolean;
+  onSelect: (on: boolean, shift: boolean) => void;
+  /** The id column is left out when the name already is the id (no description to show). */
+  hideId: boolean;
   parentName: string;
   parentPath: string | null;
   /** Set when the table is narrowed to this unit's session. */
@@ -432,13 +480,16 @@ export function UnitRowView(props: {
 }) {
   const u = props.unit;
   const sub = props.parentPath ? tildePath(props.parentPath) : u.enc;
-  const blocked = u.open ? "Session is open" : null;
+  const blocked = u.open ? "Session is open, close it to delete its units" : null;
   return (
-    <tr data-manage-unit={`${u.account}:${u.id}:${u.unitId}`} className={ROW}>
-      <td className={cn(CELL, FIRST_CELL)}>
+    <tr data-manage-unit={`${u.account}:${u.id}:${u.kind}:${u.unitId}`} data-state={props.selected ? "selected" : undefined} className={ROW}>
+      <td className={cn(CELL, FIRST_CELL, "pr-0")}>
+        <SelectBox label={`Select ${u.kind} ${props.label?.title ?? u.unitId}`} checked={props.selected} blocked={blocked} onChange={props.onSelect} />
+      </td>
+      <td className={cn(CELL, HIDE_ACCOUNT)}>
         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={u.account}>
           <ProviderIcon provider="claude" />
-          <span className="truncate">{shortAccount(u.account)}</span>
+          <span className={cn("truncate", HIDE_ACCOUNT_NAME)}>{shortAccount(u.account)}</span>
         </span>
       </td>
       <td className={CELL}>
@@ -450,7 +501,8 @@ export function UnitRowView(props: {
               </span>
               {u.locked ? <LockMark /> : null}
             </span>
-            <div className="truncate text-xs text-muted-foreground">{props.label?.detail ?? u.kind}</div>
+            {props.label?.detail ? <div className="truncate text-xs text-muted-foreground">{props.label.detail}</div> : null}
+            <NarrowMeta provider="claude" account={u.account} size={u.sizeBytes} updated={u.updatedAt} now={props.now} />
           </>
         ) : (
           <>
@@ -466,10 +518,11 @@ export function UnitRowView(props: {
               {u.locked ? <LockMark /> : null}
             </span>
             <FolderLine path={sub} />
+            <NarrowMeta provider="claude" account={u.account} size={u.sizeBytes} updated={u.updatedAt} now={props.now} />
           </>
         )}
       </td>
-      <td className={cn(CELL, HIDE_ID, "font-mono text-muted-foreground")}>
+      <td className={cn(CELL, props.hideId ? "hidden" : HIDE_ID, "font-mono text-muted-foreground")}>
         <span title={u.unitId} className="block truncate">
           {u.unitId}
         </span>
@@ -482,12 +535,12 @@ export function UnitRowView(props: {
       </td>
       <td className={cn(CELL, LAST_CELL)}>
         <div className="flex items-center justify-end gap-1">
-          <Act className={HIDE_TIGHT} label="Delete permanently" blocked={blocked} destructive onClick={props.onDelete}>
+          <Act className={HIDE_TIGHT} tabIndex={-1} label="Delete permanently" blocked={blocked} destructive onClick={props.onDelete}>
             <Trash2Icon />
           </Act>
           <Menu>
             <Tooltip>
-              <TooltipTrigger render={<MenuTrigger render={<Button size="icon-xs" variant="ghost-muted" aria-label={`${u.kind} ${u.unitId} actions`} />} />}>
+              <TooltipTrigger render={<MenuTrigger render={<Button size="icon-xs" variant="ghost-muted" data-focus-target aria-label={`${u.kind} ${u.unitId} actions`} />} />}>
                 <MoreHorizontalIcon />
               </TooltipTrigger>
               <TooltipPopup side="top">Actions</TooltipPopup>

@@ -4,8 +4,14 @@
 
 import { isOneMillionModel, oneMillionModelOf, oneMillionWindow, type ThreadProjectionState, type ThreadTokenUsageSnapshot } from "@maru/shared";
 
-const FAMILY_FIRST = /^(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/;
-const VERSION_FIRST = /^(\d+)(?:-(\d{1,2}))?-(opus|sonnet|haiku|fable)(?:-\d{8})?$/;
+/**
+ * The Claude model families, as model ids name them. Every family match in the web and the app reads
+ * this one list (Mythos 5.x reaches the picker for accounts that have it, 2026-11-21).
+ */
+export const CLAUDE_FAMILIES = "opus|sonnet|haiku|fable|mythos";
+
+const FAMILY_FIRST = new RegExp(`^(${CLAUDE_FAMILIES})-(\\d+)(?:-(\\d{1,2}))?(?:-\\d{8})?$`);
+const VERSION_FIRST = new RegExp(`^(\\d+)(?:-(\\d{1,2}))?-(${CLAUDE_FAMILIES})(?:-\\d{8})?$`);
 
 export function shortModelLabel(model: string | null | undefined): string | null {
   if (!model) return null;
@@ -20,7 +26,7 @@ export function shortModelLabel(model: string | null | undefined): string | null
   return `${id}${suffix}`;
 }
 
-const CLAUDE_FAMILY = /^(opus|sonnet|haiku|fable)\b/;
+const CLAUDE_FAMILY = new RegExp(`^(${CLAUDE_FAMILIES})\\b`);
 
 /**
  * The composer's model button text (user request 2026-11-16, as T3's trigger): the same short

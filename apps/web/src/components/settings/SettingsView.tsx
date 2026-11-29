@@ -11,7 +11,7 @@
 // tab), display and devices (phone pairing and the Android app), each a SettingsPageContainer of
 // SettingsSections (settingsLayout.tsx).
 import type { SessionSummary } from "@maru/shared";
-import { ListIcon, MonitorIcon, SmartphoneIcon, UsersIcon, type LucideIcon } from "lucide-react";
+import { ListIcon, MessageSquareIcon, MonitorIcon, SmartphoneIcon, UsersIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 
 import { closeSettings, openSettings, type MainRoute, type SettingsTab } from "~/lib/settingsRoute";
@@ -20,6 +20,7 @@ import { desktopBridge } from "~/lib/desktopBridge";
 import { useServerVersion } from "~/lib/serverVersion";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "../ui/sidebar";
+import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   WorkspaceBreadcrumb,
@@ -29,6 +30,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { PageHeader } from "../PageHeader";
 import { AccountsPanel } from "./AccountsPanel";
+import { ChatPanel } from "./ChatPanel";
 import { DevicesPanel } from "./DevicesPanel";
 import { DisplayPanel } from "./DisplayPanel";
 import { SettingsPageContainer } from "./settingsLayout";
@@ -45,9 +47,10 @@ interface NavItem {
 
 /** The menu in order, the dashboard's tabs first. A new page is an entry here and a case in SettingsContent. */
 const NAV: readonly NavItem[] = [
+  { tab: "display", label: "Appearance", icon: MonitorIcon },
+  { tab: "chat", label: "Chat", icon: MessageSquareIcon },
   { tab: "sessions", label: "Sessions", icon: ListIcon },
   { tab: "accounts", label: "Accounts", icon: UsersIcon },
-  { tab: "display", label: "Appearance", icon: MonitorIcon },
   { tab: "devices", label: "Devices", icon: SmartphoneIcon },
 ];
 
@@ -104,6 +107,10 @@ export function SettingsView(props: {
             </>
           ) : null}
         </WorkspaceBreadcrumb>
+        {/* A phone has no other way out: the session list is a sheet, and there is no Escape key. */}
+        <Button size="icon-sm" variant="ghost" className="md:hidden" aria-label="Close settings" onClick={closeSettings}>
+          <XIcon />
+        </Button>
       </PageHeader>
       <div className="flex min-h-0 flex-1">
         <SettingsNav active={route.tab} />
@@ -130,6 +137,8 @@ function SettingsContent(props: Parameters<typeof SettingsView>[0]) {
       return <AccountsPanel />;
     case "display":
       return <DisplayPanel />;
+    case "chat":
+      return <ChatPanel />;
     case "devices":
       return <DevicesPanel />;
   }
@@ -142,7 +151,7 @@ function SettingsNav({ active }: { active: SettingsTab }) {
   return (
     <nav
       aria-label="Settings menu"
-      className="flex w-56 shrink-0 flex-col overflow-y-auto border-e border-border bg-sidebar p-2 text-sidebar-foreground max-xl:w-14"
+      className="flex w-56 shrink-0 flex-col overflow-y-auto border-e border-border bg-sidebar p-2 text-sidebar-foreground max-xl:w-14 max-xl:pointer-coarse:p-1"
     >
       <SidebarMenu>
         {NAV.map((item) => {
@@ -152,7 +161,7 @@ function SettingsNav({ active }: { active: SettingsTab }) {
               <Tooltip disabled={!narrow}>
                 <TooltipTrigger
                   render={
-                    <SidebarMenuButton aria-current={isActive ? "page" : undefined} isActive={isActive} onClick={() => openSettings(item.tab)} />
+                    <SidebarMenuButton aria-current={isActive ? "page" : undefined} isActive={isActive} className="pointer-coarse:min-h-11" onClick={() => openSettings(item.tab)} />
                   }
                 >
                   <item.icon />
@@ -181,7 +190,7 @@ function VersionLabel() {
   return (
     <div
       title={`This page maru ${PAGE_VERSION ?? "-"}${other ? `, server ${other}` : ""}`}
-      className="mt-auto flex flex-col gap-0.5 px-2 pt-3 pb-1 text-2xs leading-4 break-all text-muted-foreground tabular-nums select-text max-xl:px-0 max-xl:text-center">
+      className="mt-auto flex flex-col gap-0.5 px-2 pt-3 pb-1 text-2xs leading-4 text-muted-foreground xl:[&>span]:truncate tabular-nums select-text max-xl:px-0 max-xl:text-center">
       <span>
         <span className="max-xl:hidden">maru </span>
         {PAGE_VERSION ?? "-"}

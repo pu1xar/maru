@@ -193,17 +193,22 @@ function workEntryIndicatesToolFailureFromOutput(
 }
 
 // Rows are re-derived on every timeline update but entries are reused while
-// their item is unchanged, so these per-entry checks are computed once.
+// their item is unchanged, so these per-entry checks are computed once. The
+// checks are keyed by the entry's item when it has one: every older page of a
+// long thread derives all entries again (the held rows only moved), and the
+// item is what stays the same, so the output scans are not repeated per page.
 const entryChecks = new WeakMap<
-  WorkLogPresentationEntry,
+  object,
   { failure?: boolean; displayFailure?: boolean; action?: ToolGroupAction }
 >();
 
 function checksFor(entry: WorkLogPresentationEntry) {
-  let checks = entryChecks.get(entry);
+  // A reasoning entry's status is rewritten when a later entry supersedes it (MessagesTimeline.logic.ts), on the same item.
+  const key: object = entry.itemType === "reasoning" ? entry : (entry.structuredPayload ?? entry);
+  let checks = entryChecks.get(key);
   if (!checks) {
     checks = {};
-    entryChecks.set(entry, checks);
+    entryChecks.set(key, checks);
   }
   return checks;
 }

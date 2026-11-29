@@ -104,17 +104,16 @@ function SessionWorkspace({ session }: { session: SessionSummary }) {
                 <Tooltip>
                   <TooltipTrigger
                     render={
+                      // Icon only, as the split pane and the lean window draw it (user request 2026-11-20).
                       <Button
-                        size="xs"
+                        size="chrome"
                         variant="ghost-muted"
                         aria-label="Close process"
                         onClick={() => socketHub().send({ type: "thread.close", threadId: session.key })}
-                        className="gap-1"
                       />
                     }
                   >
                     <PowerIcon />
-                    <span className="@max-[26rem]/thread-header:sr-only">Close</span>
                   </TooltipTrigger>
                   <TooltipPopup side="bottom">End the process this window started</TooltipPopup>
                 </Tooltip>
@@ -128,11 +127,11 @@ function SessionWorkspace({ session }: { session: SessionSummary }) {
                   <TooltipTrigger
                     render={
                       <Button
-                        size="xs"
+                        size="chrome"
                         variant="ghost-muted"
                         aria-label={`${plural(runningAgents, "subagent")} running`}
                         onClick={panel.showAgents}
-                        className="gap-1 tabular-nums"
+                        className="tabular-nums"
                       />
                     }
                   >

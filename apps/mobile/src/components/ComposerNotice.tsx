@@ -4,6 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { Text } from "./ui/Text.tsx";
 import { CircleAlertIcon } from "lucide-react-native";
 import { type } from "../typography.ts";
+import { iconLineInset } from "./ui/metrics.ts";
 import { useComposerColors } from "./useComposerColors.ts";
 
 export function ComposerError(props: { text: string; marginHorizontal?: number }) {
@@ -20,7 +21,8 @@ export function ComposerError(props: { text: string; marginHorizontal?: number }
 }
 
 const styles = StyleSheet.create({
-  // web: flex items-start gap-2 rounded-lg px-3 py-2 text-xs; the icon sits 1px from the top (mt-px)
+  // web: flex items-start gap-2 rounded-lg px-3 py-2 text-xs; the icon sits 1px from the top (mt-px) of a 16 line,
+  // which centers it; the phone's 18 line takes 2 to keep it centered on the first line
   card: { flexDirection: "row", alignItems: "flex-start", gap: 8, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
-  icon: { marginTop: 1 },
+  icon: { marginTop: iconLineInset(type.small, 14) },
 });

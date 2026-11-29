@@ -2,9 +2,10 @@
 // session, whether it can move to another account or change its working folder now, and the
 // pieces of the folder chooser. Pure, so the rules are tested apart from the chips
 // (components/SessionMetaLine.tsx).
-import type { AccountInfo, SessionSummary } from "@maru/shared";
+import type { AccountInfo, RehomeSessionResult, SessionSummary } from "@maru/shared";
 
-import { recentCwds } from "../model.ts";
+import { recentCwds, shortPath } from "../model.ts";
+import { plural } from "./plural.ts";
 
 /** Who holds an open session: this app's server (`maru`) or a process it did not start (`terminal`). */
 export type MetaOwner = "maru" | "terminal";
@@ -116,4 +117,20 @@ export async function retryWhileHeld<T>(
 export function folderName(dir: string): string {
   const trimmed = dir.replace(/\/+$/, "");
   return trimmed.slice(trimmed.lastIndexOf("/") + 1) || "/";
+}
+
+/** The failure toast's title of each change. */
+export const RELOCATE_FAILED: Record<Relocation, string> = { account: "Could not move to another account", folder: "Could not change the working folder" };
+
+/** What a chip's tooltip says: the reason it cannot run, or what a click does (the Android header says it in its menu). */
+export function relocateTip(action: RelocateAction, busy: boolean, what: Relocation): string {
+  if (busy) return what === "account" ? "Moving" : "Changing folder";
+  if (action.kind === "blocked") return action.reason;
+  if (what === "account") return action.kind === "close-first" ? "Close process and move to another account" : "Move to another account";
+  return action.kind === "close-first" ? "Close process and change working folder" : "Change working folder";
+}
+
+/** The success toast's description after a working folder change. */
+export function rehomeDescription(r: RehomeSessionResult): string {
+  return `${shortPath(r.cwd)}, ${plural(r.cwdRewritten, "cwd line")} rewritten${r.subtreesLeft.length ? `, ${plural(r.subtreesLeft.length, "subfolder")} left` : ""}`;
 }

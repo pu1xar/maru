@@ -5,16 +5,16 @@
 // session goes (trash or gone) from its size, measured as the server measures it. The trash list
 // is shared with the trash dialog of the settings screen's session management
 // (settings/manage/ManagePopovers.tsx).
-import { TRASH_THRESHOLD_BYTES, type SessionSummary, type TrashItem, type TrashList } from "@maru/shared";
+import { TRASH_THRESHOLD_BYTES, type DeletePreviewItem, type DeleteSessionResult, type SessionSummary, type TrashItem, type TrashList } from "@maru/shared";
 import { RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { cn } from "~/lib/utils";
 import { displayName } from "~/model";
-import { deleteSession, describeError, fetchSessionUnits, listTrash, purgeTrash, restoreTrash } from "~/projectsApi";
+import { deleteSession, describeError, listTrash, previewDelete, purgeTrash, restoreTrash } from "~/projectsApi";
 import { formatBytes } from "./files/FilePreview";
 import { ClaudeAI, OpenAI } from "./Icons";
-import { deleteBytesOf, deleteOutcome, needsSubtreeBytes } from "./settings/manageModel";
+import { shortAccount } from "./settings/manageModel";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -65,28 +65,24 @@ export function useTrash(): TrashList | null {
 // ---- Delete ----
 
 /**
- * The size the server's delete weighs against the trash threshold, or null while it is not known.
- * Claude: the transcript and the session's subtrees in every account (the index's size is the
- * transcript alone, so the subtrees are read when the transcript does not settle it). Codex: the
- * index's size settles only a session over the threshold, since its subagent threads count too.
+ * Where the server's delete would send `s` and the size that decides it, asked of the server, which
+ * measures it as the delete does (a Claude session's transcript with its subtrees in every account,
+ * a Codex thread with its subagent threads). Null while reading or when it could not be read.
  */
-function useDeleteBytes(s: SessionSummary, open: boolean): number | null {
-  const [subtree, setSubtree] = useState<{ key: string; bytes: number } | null>(null);
-  const needsSubtree = open && needsSubtreeBytes(s);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the session's subtree size from the server when the dialog opens
+function useDeletePreview(s: SessionSummary, open: boolean): { item: DeletePreviewItem | null; failed: string | null } {
+  const [read, setRead] = useState<{ key: string; item: DeletePreviewItem | null; failed: string | null } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads where the delete would go from the server when the dialog opens
   useEffect(() => {
-    if (!needsSubtree) return;
+    if (!open) return;
     let live = true;
-    fetchSessionUnits(s.account, s.id)
-      .then((u) => live && setSubtree({ key: s.key, bytes: u.totalBytes }))
-      .catch(() => {
-        // Unknown: the dialog states the rule instead.
-      });
+    previewDelete([{ provider: s.provider, account: s.account, id: s.id }])
+      .then((p) => live && setRead({ key: s.key, item: p.items[0] ?? null, failed: null }))
+      .catch((err: unknown) => live && setRead({ key: s.key, item: null, failed: describeError(err) }));
     return () => {
       live = false;
     };
-  }, [needsSubtree, s.account, s.id, s.key]);
-  return deleteBytesOf(s, subtree?.key === s.key ? subtree.bytes : null);
+  }, [open, s.provider, s.account, s.id, s.key]);
+  return read?.key === s.key ? { item: read.item, failed: read.failed } : { item: null, failed: null };
 }
 
 export function DeleteSessionDialog(props: {
@@ -94,26 +90,22 @@ export function DeleteSessionDialog(props: {
   session: SessionSummary;
   onClose: () => void;
   onClosed: () => void;
-  /** After the server removed the session (a session outside the list has no /ws update to show it). */
-  onDeleted?: () => void;
+  /** After the server removed the session (a session outside the list has no /ws update to show it); the result says where it went. */
+  onDeleted?: (result: DeleteSessionResult) => void;
 }) {
   const { open, session: s, onClose } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bytes = useDeleteBytes(s, open);
-  const outcome = deleteOutcome(bytes);
+  const { item, failed } = useDeletePreview(s, open);
+  const outcome = item?.outcome ?? null;
+  const bytes = item?.sizeBytes ?? null;
   const run = async () => {
     setBusy(true);
     setError(null);
     try {
       const r = await deleteSession({ provider: s.provider, account: s.account, id: s.id });
-      toastManager.add({
-        type: "success",
-        title: r.outcome === "trashed" ? "Moved to Trash" : "Permanently deleted",
-        description: `${displayName(s)}, ${formatBytes(r.sizeBytes)}${r.ids.length > 1 ? `, ${plural(r.ids.length, "thread")}` : ""}`,
-      });
       refreshTrash();
-      props.onDeleted?.();
+      props.onDeleted?.(r);
       onClose();
     } catch (err) {
       setError(describeError(err));
@@ -138,8 +130,12 @@ export function DeleteSessionDialog(props: {
             {outcome === "trash"
               ? `Moves to Trash, ${formatBytes(bytes ?? 0)}`
               : outcome === "purge"
-                ? `Permanently deleted right away, ${formatBytes(bytes ?? 0)}`
-                : `Over ${formatBytes(TRASH_THRESHOLD_BYTES)} goes to Trash, otherwise it is permanently deleted right away`}
+                ? `Permanently deleted right away, ${formatBytes(bytes ?? 0)}. This cannot be undone`
+                : failed
+                  ? `Could not check where it goes: ${failed}. Over ${formatBytes(TRASH_THRESHOLD_BYTES)} goes to Trash, otherwise it is permanently deleted right away`
+                  : item?.problem
+                    ? item.problem
+                    : "Checking where it goes"}
           </DialogDescription>
           {error ? (
             <p role="alert" className="text-destructive-foreground text-sm">
@@ -153,7 +149,7 @@ export function DeleteSessionDialog(props: {
             Cancel
           </DialogClose>
           <Button variant="destructive" disabled={busy} onClick={() => void run()}>
-            {busy ? "Deleting" : "Delete"}
+            {busy ? "Deleting" : outcome === "trash" ? "Move to Trash" : outcome === "purge" ? "Permanently delete" : "Delete"}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -220,44 +216,80 @@ export function TrashEntries(props: { list: TrashList | null; itemClassName?: st
       {list && items.length === 0 ? <p className={cn(pad, "py-6 text-sm text-muted-foreground")}>Empty</p> : null}
       <ul>
         {items.map((item) => (
-          <li key={item.key} className={cn("flex items-center gap-3 py-2.5 text-sm", props.itemClassName)}>
-            {item.provider === "claude" ? (
-              <ClaudeAI aria-hidden className="size-3.5 shrink-0" />
-            ) : (
-              <OpenAI aria-hidden className="size-3.5 shrink-0 text-black dark:text-white" />
-            )}
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate font-medium" title={item.id}>
-                {item.name || item.id}
-              </span>
-              <span className="truncate text-xs text-muted-foreground tabular-nums">
-                {item.account}, {formatBytes(item.sizeBytes)}
-                {item.threads > 1 ? `, ${plural(item.threads, "thread")}` : ""}, deleted {when(item.deletedAt)}
-              </span>
-              {item.problem ? <span className="truncate text-xs text-warning-foreground">{item.problem}</span> : null}
+          <li key={item.key} className={cn("flex flex-col gap-2 py-2.5 text-sm", props.itemClassName)}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              {item.provider === "claude" ? (
+                <ClaudeAI aria-hidden className="size-3.5 shrink-0" />
+              ) : (
+                <OpenAI aria-hidden className="size-3.5 shrink-0 text-black dark:text-white" />
+              )}
+              <div className="flex min-w-0 flex-1 basis-40 flex-col">
+                <span className="truncate font-medium" title={item.id}>
+                  {item.name || item.id.slice(0, 8)}
+                </span>
+                <span className="truncate text-xs text-muted-foreground tabular-nums" title={item.account}>
+                  {shortAccount(item.account)}, {formatBytes(item.sizeBytes)}
+                  {item.threads > 1 ? `, ${plural(item.threads, "thread")}` : ""}, deleted {when(item.deletedAt)}
+                </span>
+                {item.problem ? <span className="truncate text-xs text-warning-foreground">{item.problem}</span> : null}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  title="Restores it outside your list, unlocked"
+                  disabled={busyKey !== null || item.problem !== null}
+                  onClick={() => void act(item, "restore")}
+                >
+                  <RotateCcwIcon />
+                  Restore
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  disabled={busyKey !== null || confirmPurge === item.key}
+                  onClick={() => setConfirmPurge(item.key)}
+                >
+                  <Trash2Icon />
+                  Delete permanently
+                </Button>
+              </div>
             </div>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busyKey !== null || item.problem !== null}
-              onClick={() => void act(item, "restore")}
-            >
-              <RotateCcwIcon />
-              Restore
-            </Button>
             {confirmPurge === item.key ? (
-              <Button size="xs" variant="destructive" disabled={busyKey !== null} onClick={() => void act(item, "purge")}>
-                {busyKey === item.key ? "Deleting" : "Confirm permanent delete"}
-              </Button>
-            ) : (
-              <Button size="xs" variant="ghost-muted" disabled={busyKey !== null} onClick={() => setConfirmPurge(item.key)}>
-                <Trash2Icon />
-                Delete permanently
-              </Button>
-            )}
+              <PurgeConfirm
+                busy={busyKey === item.key}
+                disabled={busyKey !== null}
+                onCancel={() => setConfirmPurge(null)}
+                onConfirm={() => void act(item, "purge")}
+              />
+            ) : null}
           </li>
         ))}
       </ul>
     </>
+  );
+}
+
+/**
+ * The second step of a permanent delete, on a line of its own under the row so a double click on
+ * the first button does not land on it; its button also waits a moment before it takes a click.
+ */
+function PurgeConfirm(props: { busy: boolean; disabled: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const [armed, setArmed] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms the confirm button a moment after it appears
+  useEffect(() => {
+    const t = setTimeout(() => setArmed(true), 600);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div role="group" aria-label="Confirm permanent delete" className="flex flex-wrap items-center justify-end gap-2 rounded-md bg-destructive/8 px-3 py-2">
+      <span className="min-w-0 flex-1 basis-40 text-xs text-destructive-foreground">This removes it for good and cannot be undone</span>
+      <Button size="xs" variant="outline" disabled={props.busy} onClick={props.onCancel}>
+        Cancel
+      </Button>
+      <Button size="xs" variant="destructive" disabled={!armed || props.disabled} onClick={props.onConfirm}>
+        {props.busy ? "Deleting" : "Delete permanently"}
+      </Button>
+    </div>
   );
 }

@@ -48,6 +48,7 @@ import {
   type ViewCounts,
 } from "../../../web/src/components/settings/manageModel.ts";
 import { formatSize, formatWhen } from "../../../web/src/components/settings/parts.logic.ts";
+import { counted, isAre } from "./plural.ts";
 
 /** Rows per page, as the web's table. */
 export const MANAGE_PAGE_SIZE = 100;
@@ -195,6 +196,17 @@ export function unitMeta(u: UnitRow, now: number): string {
 export const rowLabel = (r: ManageRow): string => rowName(r) ?? rowId(r);
 export const rowFolder = (r: ManageRow): string => tildePath(rowPath(r));
 
+/** What a screen reader says for a session row: the lines a sighted reader sees (name, folder, account and size and time) and the lock. */
+export function rowSpoken(r: ManageRow, now: number): string {
+  const head = r.kind === "orphan" ? `Leftover files ${rowLabel(r)}` : rowLabel(r);
+  return [head, rowFolder(r), sessionMeta(r, now), rowLocked(r) ? "Locked" : null].filter(Boolean).join(", ");
+}
+
+/** The same for a unit row: its kind and id, the title, and the account, size and time. */
+export function unitSpoken(u: UnitRow, title: string, now: number): string {
+  return [`${u.kind} ${u.unitId}`, title, unitMeta(u, now), u.locked ? "Locked" : null].filter(Boolean).join(", ");
+}
+
 /** Why a row cannot be deleted (or selected for a delete), or null when it can. */
 export function deleteBlock(r: ManageRow): string | null {
   if (rowLocked(r)) return "Locked";
@@ -286,7 +298,7 @@ export function filteredPlan(matchedRows: readonly ManageRow[], deletable: Manag
   const busy = matchedRows.filter((r) => rowActive(r) && !rowLocked(r)).length;
   return {
     title: `Delete ${deletable.length} filtered ${deletable.length === 1 ? bulkNoun(deletable) : `${bulkNoun(deletable)}s`}?`,
-    notes: [busy ? `${busy} in use are left out` : "", locked ? `${locked} locked are left out` : ""].filter(Boolean),
+    notes: [busy ? `${busy} in use ${isAre(busy)} left out` : "", locked ? `${locked} locked ${isAre(locked)} left out` : ""].filter(Boolean),
     items: deletable,
   };
 }
@@ -296,8 +308,8 @@ export function unlockedPlan(allRows: readonly ManageRow[], deletable: ManageRow
   const locked = allRows.filter(rowLocked).length;
   const busy = allRows.filter((r) => rowActive(r) && !rowLocked(r)).length;
   return {
-    title: `Delete all ${deletable.length} unlocked ${deletable.length === 1 ? "session" : "sessions"}?`,
-    notes: [locked ? `${locked} locked stay` : "", busy ? `${busy} in use are left out` : ""].filter(Boolean),
+    title: deletable.length === 1 ? "Delete the unlocked session?" : `Delete all ${deletable.length} unlocked sessions?`,
+    notes: [locked ? `${locked} locked ${locked === 1 ? "stays" : "stay"}` : "", busy ? `${busy} in use ${isAre(busy)} left out` : ""].filter(Boolean),
     items: deletable,
   };
 }
@@ -332,7 +344,23 @@ export function bulkProgress(done: number, total: number, failed: number, runnin
 /** Count and size of the trash, with the unreadable entries when there are any. */
 export function trashSummary(list: TrashList | null): string {
   if (!list) return "Reading";
-  return `${list.items.length} items, ${formatSize(list.totalBytes)}${list.unreadable.length ? `, ${list.unreadable.length} unreadable` : ""}`;
+  return `${counted(list.items.length, "item")}, ${formatSize(list.totalBytes)}${list.unreadable.length ? `, ${list.unreadable.length} unreadable` : ""}`;
+}
+
+/** The title of the confirmation that deletes the whole trash. */
+export function purgeAllTitle(count: number): string {
+  return count === 1 ? "Delete the trashed item for good?" : `Delete all ${count} trashed items for good?`;
+}
+
+/** What the trash sheet says after it restored or purged an entry. */
+export function trashDone(kind: "restore" | "purge", item: Pick<TrashItem, "name" | "id">): string {
+  const name = item.name || item.id;
+  return kind === "restore" ? `Restored ${name}` : `Deleted ${name} for good`;
+}
+
+/** The trash button's accessible name: its count when there is one. */
+export function trashLabel(count: number): string {
+  return count > 0 ? `Trash, ${counted(count, "item")}` : "Trash";
 }
 
 /** Entries newest first. */

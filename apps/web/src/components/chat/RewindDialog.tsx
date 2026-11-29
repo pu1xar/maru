@@ -6,10 +6,10 @@
 // the dialog sits at the bottom (the dialog's mobile sheet) and every row is a button.
 import type { RewindTarget, SessionRewindList } from "@maru/shared";
 import { CircleAlertIcon, TriangleAlertIcon } from "lucide-react";
-import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { memo, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 
 import type { RewindScreen } from "~/lib/rewind";
-import { ageText, choiceEffect, oneLine, restoreFilesText, restoreShown, RESTORE_WARNING, rowMeta } from "~/lib/rewind.logic";
+import { ageText, choiceEffect, oneLine, restoreFilesText, restoreShown, REWIND_TEXT, RESTORE_WARNING, rowMeta } from "~/lib/rewind.logic";
 import { cn } from "~/lib/utils";
 import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Spinner } from "../ui/spinner";
@@ -111,20 +111,20 @@ function ConfirmStep(props: { screen: RewindScreen; target: RewindTarget }) {
         {age ? <p className="text-xs text-muted-foreground">{age}</p> : null}
       </blockquote>
       <div className="flex flex-col gap-0.5 text-xs text-muted-foreground" data-rewind-effect="">
-        <span>{effect.goesBack ? "The conversation goes back to before this message was sent" : "The conversation stays as it is"}</span>
+        <span>{effect.goesBack ? REWIND_TEXT.conversationGoesBack : REWIND_TEXT.conversationStays}</span>
         {effect.code === "restore" && shown ? (
           shown.files.length === 0 ? (
-            <span>{shown.exact ? "No code changed, nothing to restore" : "No files edited after this message were found in the transcript (checked when you rewind)"}</span>
+            <span>{shown.exact ? REWIND_TEXT.noCodeChanged : REWIND_TEXT.noFilesFound}</span>
           ) : shown.exact ? (
             <span>
-              The code will be restored: <Stats insertions={shown.insertions} deletions={shown.deletions} /> {restoreFilesText(shown.files)}
+              {REWIND_TEXT.codeRestored} <Stats insertions={shown.insertions} deletions={shown.deletions} /> {restoreFilesText(shown.files)}
             </span>
           ) : (
             // No process to ask for the dry run: the files edited after the message, without counts.
-            <span>Files edited after this message will be restored: {restoreFilesText(shown.files)}</span>
+            <span>{REWIND_TEXT.filesRestored} {restoreFilesText(shown.files)}</span>
           )
         ) : effect.code === "unchanged" ? (
-          <span>The code stays as it is</span>
+          <span>{REWIND_TEXT.codeStays}</span>
         ) : null}
       </div>
       <div ref={optionsRef} role="listbox" aria-label="Rewind options" className="flex flex-col gap-1">
@@ -163,7 +163,7 @@ function ConfirmStep(props: { screen: RewindScreen; target: RewindTarget }) {
   );
 }
 
-export function RewindDialog(props: { screen: RewindScreen; provider: "claude" | "codex" }) {
+function RewindDialogView(props: { screen: RewindScreen; provider: "claude" | "codex" }) {
   const { screen } = props;
   const s = screen.state;
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -191,7 +191,7 @@ export function RewindDialog(props: { screen: RewindScreen; provider: "claude" |
           <DialogTitle>Rewind</DialogTitle>
           <DialogDescription>
             {s.step === "confirm"
-              ? "Rewinds to before this message was sent"
+              ? REWIND_TEXT.confirmDescription
               : props.provider === "codex"
                 ? "Rewinds the conversation to before this message was sent"
                 : "Rewinds code or conversation to before this message was sent"}
@@ -214,7 +214,7 @@ export function RewindDialog(props: { screen: RewindScreen; provider: "claude" |
           {s.loading ? (
             <div className="flex items-center gap-2 px-2 py-3 text-sm text-muted-foreground">
               <Spinner aria-hidden className="size-3.5" />
-              Loading messages
+              {REWIND_TEXT.loading}
             </div>
           ) : s.step === "confirm" && s.target ? (
             <ConfirmStep screen={screen} target={s.target} />
@@ -226,3 +226,9 @@ export function RewindDialog(props: { screen: RewindScreen; provider: "claude" |
     </Dialog>
   );
 }
+
+/** Redrawn when the screen's state changes, not with every keystroke of the composer that holds it. */
+export const RewindDialog = memo(
+  RewindDialogView,
+  (a, b) => a.provider === b.provider && a.screen.state === b.screen.state && a.screen.open === b.screen.open,
+);

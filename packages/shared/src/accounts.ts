@@ -30,6 +30,26 @@ export const ACCOUNT_STATUS_VARIANT: Record<AccountLoginStatus, "success" | "war
   unknown: "outline",
 };
 
+/**
+ * What a row tells the person to do about its status (the web shows it under the row; the app may
+ * too). `null` for a signed-in account, which needs nothing.
+ */
+export function accountStatusHint(provider: ProviderId, status: AccountLoginStatus): string | null {
+  const cli = provider === "claude" ? "claude" : "codex";
+  switch (status) {
+    case "signed-in":
+      return null;
+    case "not-signed-in":
+      return "Press Sign in and finish the sign-in in the terminal that opens";
+    case "cli-missing":
+      return provider === "claude"
+        ? "The server cannot find the claude program. Install Claude Code on the computer that runs maru, or set claudeBin in the config file"
+        : "The server cannot find the codex program on its PATH. Install the Codex CLI on the computer that runs maru, then restart maru";
+    case "unknown":
+      return `The CLI did not answer clearly (it may have timed out). Press Refresh, or run "${cli} ${provider === "claude" ? "auth" : "login"} status" in a terminal to see why`;
+  }
+}
+
 /** What a row says about a change that waits for a restart of the server, or null. */
 export function accountPendingNote(pending: AccountRow["pending"]): string | null {
   if (pending === "add") return "Restart maru to use this account";
@@ -45,6 +65,8 @@ export interface AccountRow {
   provider: ProviderId;
   /** CLAUDE_CONFIG_DIR or CODEX_HOME, absolute. */
   dir: string;
+  /** `dir` with the server's home folder written as `~`, for a short display; absent from an older server. */
+  shortDir?: string;
   status: AccountLoginStatus;
   /** Found on disk (`~/.claude`, `~/.codex`) because the config file does not list it. */
   detected: boolean;
@@ -69,6 +91,37 @@ export interface AccountsStatus {
   restartNeeded: boolean;
   /** The file could not be read; the rows then show the running accounts. */
   configError: string | null;
+  /**
+   * Whether the server found a `codex` program on its PATH. When it did not, a Codex account cannot
+   * be added or signed in; absent from an older server (taken as true).
+   */
+  codexAvailable?: boolean;
+  /** How the server was started, so the restart note names the right command; absent from an older server. */
+  runMode?: RunMode;
+  /** The supervisor's name for the server (the pm2 app name), when it tells; else null. */
+  runName?: string | null;
+}
+
+/** What started the server process; the server reads it from the environment it runs in. */
+export type RunMode = "pm2" | "launchd" | "systemd" | "terminal";
+
+/**
+ * The sentence that tells how to restart the server (a restart is never done by the server itself,
+ * DESIGN.md 6y). `mode` unknown (an older server) gives the general form.
+ */
+export function restartInstruction(mode: RunMode | undefined, name?: string | null): string {
+  switch (mode) {
+    case "pm2":
+      return `Run "pm2 restart ${name || "maru"}" on the computer that runs maru`;
+    case "launchd":
+      return "Restart the launchd service that runs maru (for example, launchctl kickstart -k gui/$(id -u)/<label>)";
+    case "systemd":
+      return "Restart the systemd service that runs maru (systemctl restart <unit>)";
+    case "terminal":
+      return "Stop maru with Ctrl+C in the terminal where it runs, then start it again";
+    default:
+      return "Stop maru and start it again, the way you started it";
+  }
 }
 
 export interface AddAccountRequest {

@@ -56,7 +56,15 @@ function readerOf(key: string): Reader {
   return r;
 }
 
+/** Same running count, flags and rows: a poll that found nothing new must not wake the views (it re-rendered the whole conversation every 3 s). */
+function sameState(a: SessionAgentsState, b: SessionAgentsState): boolean {
+  if (a.error !== b.error || a.loaded !== b.loaded || a.running !== b.running) return false;
+  if (a.agents === b.agents) return true;
+  return a.agents.length === b.agents.length && JSON.stringify(a.agents) === JSON.stringify(b.agents);
+}
+
 function publish(r: Reader, next: SessionAgentsState): void {
+  if (sameState(r.state, next)) return;
   r.state = next;
   for (const l of r.listeners) l();
 }

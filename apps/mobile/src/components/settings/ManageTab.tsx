@@ -1,5 +1,5 @@
-// The Sessions section (the web's settings/manage/ManagePanel.tsx), under the usage section of the
-// "Sessions" tab. Its information and behavior are the web's: one row of views (All, Locked,
+// The Sessions section (the web's settings/manage/ManagePanel.tsx), the "Sessions" tab of the
+// settings sheet (usage is in the drawer's footer, not here). Its information and behavior are the web's: one row of views (All, Locked,
 // Subagents, Workflows, Orphans) with their counts, one search line with the filter,
 // the ⋮ menu's delete of everything unlocked and the trash, the filter result and selection deletes,
 // the sortable and paged table, and a row's actions (open, rename, resume command, list membership,
@@ -54,10 +54,12 @@ import {
   moveTargets,
   pagerInfo,
   parseSort,
+  purgeAllTitle,
   rowActions,
   rowLabel,
   selectedPlan,
   sortValue,
+  trashLabel,
   unitDeleteBlock,
   unlockedPlan,
   type BulkPlan,
@@ -89,8 +91,9 @@ import { Checkbox } from "../ui/Checkbox.tsx";
 import { Segmented, TextField } from "../ui/Fields.tsx";
 import { ErrorBox, NoticeBox } from "../ui/Notices.tsx";
 import { SettingsSection } from "../ui/SettingsParts.tsx";
+import { flatColor } from "../../lib/chromeColors.ts";
 import { Text } from "../ui/Text.tsx";
-import { ui } from "../ui/metrics.ts";
+import { slopTo, ui } from "../ui/metrics.ts";
 import { useChrome } from "../ui/useChrome.ts";
 import { useSidebarColors } from "../sidebar/useSidebarColors.ts";
 import { SessionRowView, UnitRowView } from "./manage/ManageRows.tsx";
@@ -203,6 +206,11 @@ export function ManageTab(props: {
   };
   const refreshTrash = () => {
     fetchTrash(pairing).then(setTrash, () => undefined);
+  };
+  // A restore puts a session back among the table's rows, so the table is read again with the trash.
+  const trashChanged = () => {
+    refreshTrash();
+    reloadAll();
   };
   const listedKeys = useMemo(() => listed.filter((s) => !s.parentKey).map((s) => s.key).sort().join("\n"), [listed]);
   useEffect(() => {
@@ -371,7 +379,7 @@ export function ManageTab(props: {
       kind: "purgeAll",
       seq: ++bulkSeq.current,
       job: {
-        title: `Delete all ${items.length} trashed ${items.length === 1 ? "item" : "items"} for good?`,
+        title: purgeAllTitle(items.length),
         description: `This cannot be undone. ${formatSize(trash?.totalBytes ?? 0)}`,
         confirmLabel: "Delete for good",
         items,
@@ -529,13 +537,12 @@ export function ManageTab(props: {
 
   return (
     <>
-      <SettingsSection
-        title="Sessions"
-      >
+      <SettingsSection title="Sessions" hideTitle>
         {/* One row of views; it scrolls sideways where the five do not fit */}
         <View style={styles.views}>
           <Segmented
             scroll
+            fadeColor={flatColor(c.groupFill, p.bg)}
             label="Session view"
             items={MANAGE_VIEWS.map((v) => ({ value: v, label: `${MANAGE_VIEW_LABEL[v]} ${m.counts[v] ?? "-"}` }))}
             value={view}
@@ -558,7 +565,7 @@ export function ManageTab(props: {
               returnKeyType="search"
             />
             {query ? (
-              <Press onPress={() => setQuery("")} accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={10} style={styles.clear}>
+              <Press onPress={() => setQuery("")} accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={slopTo(24)} style={styles.clear}>
                 <XIcon size={14} color={p.muted} />
               </Press>
             ) : null}
@@ -569,7 +576,7 @@ export function ManageTab(props: {
           </View>
           <Btn size="icon" variant="ghost-muted" accessibilityLabel="Session actions" icon={<MoreHorizontalIcon size={16} color={p.muted} />} onPress={() => setDialog({ kind: "bulkMenu" })} />
           <View>
-            <Btn size="icon" variant="ghost-muted" accessibilityLabel={trash?.items.length ? `Trash, ${trash.items.length} items` : "Trash"} icon={<Trash2Icon size={16} color={p.muted} />} onPress={() => { refreshTrash(); setDialog({ kind: "trash" }); }} />
+            <Btn size="icon" variant="ghost-muted" accessibilityLabel={trashLabel(trash?.items.length ?? 0)} icon={<Trash2Icon size={16} color={p.muted} />} onPress={() => { refreshTrash(); setDialog({ kind: "trash" }); }} />
             {trash?.items.length ? <View pointerEvents="none" style={styles.corner}><Badge variant="info" label={String(trash.items.length)} /></View> : null}
           </View>
         </View>
@@ -651,6 +658,7 @@ export function ManageTab(props: {
                 now={props.now}
                 selected={selected.has(r.key)}
                 onSelect={(on) => toggle([r.key], on)}
+                opens={r.kind === "session" && props.sessions.has(r.key)}
                 onPress={() => (r.kind === "session" && props.sessions.has(r.key) ? runRowAction(r, "open") : setDialog({ kind: "menu", row: r }))}
                 onMenu={() => setDialog({ kind: "menu", row: r })}
               />
@@ -754,7 +762,8 @@ export function ManageTab(props: {
         />
       ) : null}
       {dialog?.kind === "bulk" ? <BulkRunSheet key={dialog.seq} open job={dialog.job} onClose={() => setDialog(null)} /> : null}
-      {dialog?.kind === "purgeAll" ? <BulkRunSheet key={dialog.seq} open job={dialog.job} onClose={() => setDialog(null)} /> : null}
+      {/* Cancel and Close of the purge go back to the trash it came from (read again), not to the table. */}
+      {dialog?.kind === "purgeAll" ? <BulkRunSheet key={dialog.seq} open job={dialog.job} onClose={() => { refreshTrash(); setDialog({ kind: "trash" }); }} /> : null}
       {dialog?.kind === "filter" ? (
         <FilterSheet
           open
@@ -793,7 +802,7 @@ export function ManageTab(props: {
         />
       ) : null}
       {dialog?.kind === "trash" ? (
-        <TrashSheet open pairing={pairing} list={trash} onChanged={refreshTrash} onPurgeAll={purgeAll} onClose={() => setDialog(null)} />
+        <TrashSheet open pairing={pairing} list={trash} onChanged={trashChanged} onPurgeAll={purgeAll} onClose={() => setDialog(null)} />
       ) : null}
     </>
   );

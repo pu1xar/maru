@@ -6,6 +6,7 @@
 // popover as in T3's CustomSnoozeDialog). Local change: the form also holds this app's provider,
 // account and list facets, and purging the whole trash lists each entry's outcome.
 import type { PurgeTrashResult, TrashItem, UnitRow } from "@maru/shared";
+import { TRASH_THRESHOLD_BYTES } from "@maru/shared";
 import { CalendarIcon, RotateCcwIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -33,6 +34,7 @@ import { ToggleGroup, ToggleGroupItem } from "../../ui/toggle-group";
 import { BulkRunDialog, type BulkJob } from "../BulkRunDialog";
 import { EMPTY_FIELDS, SLIDER_STEPS, kbToSliderPos, shortAccount, sliderPosToKb, type FilterFields } from "../manageModel";
 import { formatSize } from "../parts";
+import { formatBytes } from "../parts.logic";
 import { plural } from "../../../lib/plural.ts";
 
 export { EMPTY_FIELDS, type FilterFields };
@@ -64,7 +66,7 @@ export function FilterForm(props: {
   const maxPos = f.maxKb === "" ? SLIDER_STEPS : Math.max(minPos, kbToSliderPos(Number(f.maxKb), maxKb));
   return (
     <div className="flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-3">
-      <Field label="Size KB">
+      <Field label="Size">
         <span className="relative h-7 min-w-36 flex-1" title="Size range (log scale)">
           <span className="pointer-events-none absolute inset-x-[7px] top-[13px] h-[3px] rounded-sm bg-input">
             <span className="absolute h-full rounded-sm bg-primary" style={{ left: `${minPos / 10}%`, width: `${Math.max(0, maxPos - minPos) / 10}%` }} />
@@ -95,9 +97,12 @@ export function FilterForm(props: {
           />
         </span>
         <span className="flex w-full min-w-0 items-center gap-1.5">
-          <KbField label="Minimum size KB" placeholder="Min" value={f.minKb} onChange={(minKb) => set({ minKb })} />
+          <KbField label="Minimum size KB" placeholder="Min KB" value={f.minKb} onChange={(minKb) => set({ minKb })} />
           <span aria-hidden className="text-muted-foreground">-</span>
-          <KbField label="Maximum size KB" placeholder="Max" value={f.maxKb} onChange={(maxKb) => set({ maxKb })} />
+          <KbField label="Maximum size KB" placeholder="Max KB" value={f.maxKb} onChange={(maxKb) => set({ maxKb })} />
+        </span>
+        <span className="w-full text-xs text-muted-foreground tabular-nums" aria-live="polite">
+          {sizeReadout(f)}
         </span>
       </Field>
       <Field label="Period">
@@ -119,9 +124,9 @@ export function FilterForm(props: {
           />
         </span>
       </Field>
-      <Field label="Kind">
+      <Field label="Provider">
         <ToggleGroup
-          aria-label="Kind"
+          aria-label="Provider"
           value={[f.provider]}
           onValueChange={(v) => {
             const next = v[0];
@@ -168,6 +173,7 @@ export function FilterForm(props: {
           <ToggleGroupItem value="in">In list</ToggleGroupItem>
           <ToggleGroupItem value="out">Not in list</ToggleGroupItem>
         </ToggleGroup>
+        <span className="w-full text-xs text-muted-foreground">Orphans have no transcript, so they count as not in the list</span>
       </Field>
       <div className="flex items-center justify-between border-t border-border pt-3">
         <Button size="xs" variant="ghost-muted" disabled={props.facets === 0} onClick={() => props.onChange(EMPTY_FIELDS)}>
@@ -180,6 +186,16 @@ export function FilterForm(props: {
       </div>
     </div>
   );
+}
+
+/** The size range in words, with the Trash line: what the sliders and boxes add up to. */
+function sizeReadout(f: FilterFields): string {
+  const min = f.minKb === "" ? null : Number(f.minKb);
+  const max = f.maxKb === "" ? null : Number(f.maxKb);
+  const kb = (n: number) => formatBytes(n * 1024);
+  const range =
+    min !== null && max !== null ? `${kb(min)} to ${kb(max)}` : min !== null ? `${kb(min)} and up` : max !== null ? `Up to ${kb(max)}` : "Any size";
+  return `${range}. Deleting a session over ${formatBytes(TRASH_THRESHOLD_BYTES)} moves it to Trash`;
 }
 
 /** A KB bound (T3 NumberField): the slider moves it by steps, the box takes a typed value. */
@@ -268,8 +284,9 @@ export function TrashModal(props: { open: boolean; onClose: () => void }) {
         description: `This cannot be undone. ${formatSize(list?.totalBytes ?? 0)}`,
         confirmLabel: "Delete permanently",
         items: [...items].sort((a, b) => b.deletedAt - a.deletedAt),
-        label: (t) => t.name || t.id,
+        label: (t) => t.name || t.id.slice(0, 8),
         sublabel: (t) => `${shortAccount(t.account)}, ${formatSize(t.sizeBytes)}`,
+        tag: () => "permanent",
         run: (t) => purgeTrash(t.key),
         detail: (r) => `${formatSize(r.freedBytes)} freed`,
         onFinished: () => refreshTrash(),
@@ -318,6 +335,8 @@ export function TrashModal(props: { open: boolean; onClose: () => void }) {
 export function DeleteUnitDialog(props: {
   open: boolean;
   unit: UnitRow;
+  /** What the row names the unit by (its description or name); the unit's id when the session's agent list gave none. */
+  name?: string | null;
   onClose: () => void;
   onClosed: () => void;
   onDeleted: (u: UnitRow) => void;
@@ -352,7 +371,7 @@ export function DeleteUnitDialog(props: {
       <DialogPopup className="sm:max-w-md" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>
-            Delete {u.kind} {u.unitId}?
+            Delete {u.kind} {props.name && props.name !== u.unitId ? `"${props.name}"` : u.unitId}?
           </DialogTitle>
           <DialogDescription>
             Permanently deleted without going through Trash. {formatSize(u.sizeBytes)}, {plural(u.files, "file")}

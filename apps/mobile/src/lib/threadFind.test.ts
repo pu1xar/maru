@@ -24,11 +24,9 @@ function snapshot(ids: string[], hasMoreBefore: boolean): ThreadSnapshot {
   } as unknown as ThreadSnapshot;
 }
 
-test("the bar's count text: nothing before a query, the wait, the failure, then 3/12", () => {
+test("the bar's count text: nothing before a query, then 3/12", () => {
   assert.equal(findLabel("", "idle", 0, 0), "");
   assert.equal(findLabel("   ", "idle", 0, 0), "");
-  assert.equal(findLabel("a", "searching", 0, 0), "Searching");
-  assert.equal(findLabel("a", "error", 0, 0), "Not found");
   assert.equal(findLabel("a", "idle", 2, 12), "3/12");
   assert.equal(findLabel("a", "idle", 0, 0), "0/0");
   assert.equal(findHasNoResult("a", "idle", 0), true);

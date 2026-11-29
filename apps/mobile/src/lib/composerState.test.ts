@@ -1,11 +1,31 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SessionSummary } from "@maru/shared";
-import { composerState, OFFLINE_NOTE } from "./composerState.ts";
+import { composerState, sendWay } from "./composerState.ts";
 
 function session(over: Partial<SessionSummary> = {}): SessionSummary {
   return { key: "claude:a:1", provider: "claude", account: "a", id: "1", cwd: "/x", name: null, title: null, preview: null, status: "open-idle", owner: "ui", pid: null, tmuxPane: null, parentKey: null, updatedAt: 0, createdAt: null, sizeBytes: null, entrypoint: null, ...over };
 }
+
+test("the send button: a tap follows the setting and a long press the other way, only in a running Claude turn this server runs", () => {
+  const running = session({ status: "running" });
+  // [session, tap with Queue, long press with Queue, tap with Send now, long press with Send now]
+  const rows: Array<[string, SessionSummary | null, string | null | undefined, ...string[]]> = [
+    ["Claude running", running, undefined, "queue", "send-now", "send-now", "queue"],
+    ["Claude idle", session(), undefined, "send", "send", "send", "send"],
+    ["Claude waiting on a question", session({ status: "waiting-input" }), undefined, "send", "send", "send", "send"],
+    ["Claude held by a terminal", session({ status: "running", owner: "terminal" }), undefined, "send", "send", "send", "send"],
+    ["Codex running", session({ provider: "codex", key: "codex:a:1", status: "running" }), undefined, "send", "send", "send", "send"],
+    ["subagent thread", running, "subagent", "send", "send", "send", "send"],
+    ["no session", null, undefined, "send", "send", "send", "send"],
+  ];
+  for (const [name, s, readOnly, a, b, c, d] of rows) {
+    assert.equal(sendWay(s, readOnly, "queue"), a, `${name}: tap, Queue`);
+    assert.equal(sendWay(s, readOnly, "queue", true), b, `${name}: long press, Queue`);
+    assert.equal(sendWay(s, readOnly, "send-now"), c, `${name}: tap, Send now`);
+    assert.equal(sendWay(s, readOnly, "send-now", true), d, `${name}: long press, Send now`);
+  }
+});
 
 test("a send keeps the start of the text and drops the trailing whitespace", () => {
   const s = composerState({ session: session(), online: true, text: "    indented\n  code  \n\n" });
@@ -18,7 +38,6 @@ test("a dropped connection stops the send but leaves the field open", () => {
   assert.equal(s.reason, null);
   assert.equal(s.offline, true);
   assert.equal(s.send, null);
-  assert.equal(OFFLINE_NOTE, "Disconnected from server");
 });
 
 test("a session that cannot take messages locks the field with its reason", () => {

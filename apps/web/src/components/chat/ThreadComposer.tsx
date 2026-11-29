@@ -12,7 +12,10 @@
 // result the server answers for a command it ran itself shows in the notice above the input.
 // `/model` and its kin open maru's picker in the menu's place (SessionPicker.tsx, DESIGN.md 6m);
 // a CLI screen maru does not have is not sent, the notice says so. Inside a code block not closed
-// yet, Enter adds a line and Cmd or Ctrl with Enter sends (lib/composerText.ts, DESIGN.md 7). Esc
+// yet, Enter adds a line and Cmd or Ctrl with Enter sends (lib/composerText.ts, DESIGN.md 7). The
+// Send shortcut and While a turn is running settings (Settings, Chat; lib/composerKeys.logic.ts,
+// DESIGN.md 4.4) pick the sending key and whether a message sent into a running Claude turn
+// queues or goes now. Esc
 // twice on an empty input, or a message's 되돌리기 button, opens the rewind dialog (RewindDialog.tsx,
 // DESIGN.md 6o); a conversation rewind puts the message back into the draft. ↑ and ↓ on the input's
 // first and last line walk the messages this session's user sent (lib/composerHistory.logic.ts,
@@ -20,13 +23,16 @@
 import type { AskedQuestion, PendingQuestionView, SessionCommand, SessionSummary, ThreadProjectionState, ThreadPromptCache } from "@maru/shared";
 import { approvalAnswer, approvalPlan, approvalTitle, askedQuestions, goalDetailText, questionAnswers, questionsComplete, setOtherAnswer, togglePick } from "@maru/shared";
 import { ArrowUpLeftIcon, BotIcon, CheckIcon, CircleAlertIcon, InfoIcon, LockIcon, TargetIcon, TerminalIcon, WifiOffIcon, XIcon } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import { attachmentsToSend, restoreComposerAttachments, UPLOADING, useComposerAttachments } from "~/lib/composerAttachments";
+import { uploadsShare } from "~/lib/composerAttachments.logic";
+import { UploadingStatus } from "./ComposerAttachments";
 import { placeComposerCaret, restoreComposerDraft, useComposerDraft, useQuestionDraft, type QuestionDraft } from "~/lib/composerDraft";
 import { caretOnFirstLine, caretOnLastLine } from "~/lib/caretLine";
 import { isPlainArrow, liveHistory, NO_HISTORY, stepHistory } from "~/lib/composerHistory.logic";
-import { composerEnter, composerKeyOf, FENCE_ENTER_HINT, messageToSend } from "~/lib/composerText";
+import { composerKeyOf, messageToSend } from "~/lib/composerText";
+import { composerKeyAction, fenceEnterHint, IS_MAC, runningSendTitle, sendButtonAction, useComposerPrefs } from "~/lib/composerPrefs";
 import { markSent, recallQueued, sendQueuedNow, useQueuedMessages, useRecalling, useSendingNow } from "~/lib/queuedMessages";
 import { canSendNow, hasQueuedForSendNow, isSendNowKey, recallableIds } from "~/lib/queuedMessages.logic";
 import { fenceOpenAt } from "./userMessageFences";
@@ -44,7 +50,10 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerAttachButton, ComposerAttachmentStrip, DropHint, useFileDrop } from "./ComposerAttachments";
+import { ComposerArgumentLine } from "./ComposerArgumentLine";
 import { ComposerCommandMenu, commandOptionId } from "./ComposerCommandMenu";
+import { commandRow, optionRow } from "./composerCommandRows";
+import { argumentGuide, completeOption } from "./commandArgumentHint";
 import { ComposerCacheClock } from "./ComposerCacheClock";
 import { ComposerModelButton } from "./ComposerModelButton";
 import { pickCommand, searchSlashCommands, slashQuery } from "./composerSlashCommandSearch";
@@ -158,7 +167,11 @@ export function ThreadComposer({
   const recallable = recallableIds(queuedSends, useRecalling());
   // Esc sends them now while the turn runs (DESIGN.md 4.4); a request already on its way is not sent twice.
   const sendingNow = useSendingNow(session.key);
-  const escSendsNow = canSendNow(session, isSubagent) && hasQueuedForSendNow(queuedSends) && !sendingNow && !serverDown;
+  const claudeTurn = canSendNow(session, isSubagent);
+  const escSendsNow = claudeTurn && hasQueuedForSendNow(queuedSends) && !sendingNow && !serverDown;
+  // Which key sends and what a message does while a Claude turn runs (Settings, Chat).
+  const composerPrefs = useComposerPrefs();
+  const fenceHint = fenceEnterHint(composerPrefs.sendShortcut, IS_MAC);
   // Files and pictures for the next message, shared the same way (lib/composerAttachments.ts).
   const att = useComposerAttachments(session.key);
   const drop = useFileDrop(att.add, block === null);
@@ -172,7 +185,7 @@ export function ThreadComposer({
   const ownRun = session.owner === "ui";
   // Where the caret is, for the hint that Enter adds a line inside a code block.
   const [caret, setCaret] = useState(0);
-  const inFence = fenceOpenAt(text, Math.min(caret, text.length));
+  const inFence = fenceHint !== null && fenceOpenAt(text, Math.min(caret, text.length));
 
   // The `/` menu: open while the message is a lone `/word`, until Esc dismisses it for that text.
   const listId = useId();
@@ -183,15 +196,30 @@ export function ThreadComposer({
   const walk = liveHistory(nav, history, text);
   const query = blocker === null ? slashQuery(text) : null;
   const menuOpen = query !== null && dismissedFor !== text && walk.at === null;
-  const commandList = useSessionCommands(session.key, menuOpen);
+  // Past `/name ` the menu is closed and the command's argument hint guides the typing instead
+  // (commandArgumentHint.ts): a usage line over the input, and the literal values or flags of the
+  // part the caret is in as the menu's rows.
+  const inArguments = blocker === null && /^\/\S+\s/.test(text);
+  const commandList = useSessionCommands(session.key, menuOpen || inArguments);
   const items = useMemo(
     () => (menuOpen && commandList.commands ? searchSlashCommands(commandList.commands, query ?? "") : []),
     [menuOpen, commandList.commands, query],
   );
-  // The highlight belongs to the query it was moved in; a new query starts at the top.
+  const picker = useSessionPicker(session, threadState, { onError: setError, confirm: true });
+  const guide = useMemo(
+    () => (inArguments && !menuOpen && picker.kind === null ? argumentGuide(commandList.commands, text, caret) : null),
+    [inArguments, menuOpen, picker.kind, commandList.commands, text, caret],
+  );
+  const optionsOpen = guide !== null && guide.options.length > 0 && dismissedFor !== text && walk.at === null;
+  const rows = useMemo(
+    () => (menuOpen ? items.map(commandRow) : optionsOpen && guide ? guide.options.map((o) => optionRow(guide.command, o, guide.optionKind)) : []),
+    [menuOpen, items, optionsOpen, guide],
+  );
+  const listOpen = menuOpen || optionsOpen;
+  // The highlight belongs to the list it was moved in (the query, or the options offered); a new one starts at the top.
+  const listKey = menuOpen ? query : optionsOpen && guide ? `\u0000${guide.options.join("|")}` : null;
   const [highlight, setHighlight] = useState<{ query: string | null; index: number }>({ query: null, index: 0 });
-  const activeIndex = highlight.query === query ? Math.min(highlight.index, Math.max(0, items.length - 1)) : 0;
-  const picker = useSessionPicker(session, threadState, { onError: setError });
+  const activeIndex = highlight.query === listKey ? Math.min(highlight.index, Math.max(0, rows.length - 1)) : 0;
   const pickerListId = useId();
   // Rewind (DESIGN.md 6o): Esc twice on an empty input, or a message's 되돌리기 button.
   const rewind = useRewindScreen(session.key, {
@@ -226,6 +254,10 @@ export function ThreadComposer({
     // A phone keeps its keyboard down; a tap on a row works without the textarea's focus.
     if (window.matchMedia("(pointer: fine)").matches) textareaRef.current?.focus();
   };
+  // A stable handle for the memoized model button: the closure above changes with every keystroke.
+  const toggleRef = useRef(toggleModelPicker);
+  toggleRef.current = toggleModelPicker;
+  const onToggleModel = useCallback(() => toggleRef.current(), []);
   // A press outside the picker, the model button and the textarea closes the picker, also when the
   // textarea never had the focus (the blur handler does it when it had).
   const pickerOpen = picker.kind !== null;
@@ -264,7 +296,8 @@ export function ThreadComposer({
     if (sending && (ownRun || error)) setSending(false);
   }, [sending, ownRun, error, session.updatedAt]);
 
-  const send = (raw: string) => {
+  /** `how` "send-now" asks the server to run the message at once (thread.send `now`); the others queue or start it as before. */
+  const send = (raw: string, how: "send" | "queue" | "send-now" = sendButtonAction(composerPrefs.whileRunning, claudeTurn)) => {
     const body = messageToSend(raw);
     if ((body === null && att.items.length === 0) || blocker || serverDown) return;
     if (toSend.blocked) return setError(toSend.blocked);
@@ -274,6 +307,7 @@ export function ThreadComposer({
     const ok = socketHub().send({
       type: "thread.send", threadId: session.key, text: body ?? "", reqId: nextReqId(),
       ...(toSend.ids.length > 0 ? { attachments: toSend.ids } : {}),
+      ...(how === "send-now" ? { now: true } : {}),
     });
     if (!ok) {
       setError("Disconnected from server, could not send");
@@ -307,6 +341,16 @@ export function ThreadComposer({
     textareaRef.current?.focus();
   };
 
+  /** Puts a value or flag of the argument in, with the space after it, and keeps typing in the input. */
+  const chooseOption = (index: number) => {
+    const option = guide?.options[index];
+    if (!guide || option === undefined) return;
+    const done = completeOption(text, guide.replace, option);
+    setText(done.text);
+    setCaret(done.caret);
+    placeComposerCaret(session.key, done.caret);
+  };
+
   const interrupt = () => {
     setError(null);
     if (!socketHub().send({ type: "thread.interrupt", threadId: session.key, reqId: nextReqId() })) {
@@ -323,28 +367,26 @@ export function ThreadComposer({
       if (!recallQueued(session.key, recallable)) setError("Disconnected from server, could not move the message back");
       return;
     }
-    if (menuOpen) {
+    if (listOpen) {
       if (event.key === "Escape") {
         event.preventDefault();
         setDismissedFor(text);
         return;
       }
-      const item = items[activeIndex];
-      if (item) {
+      if (rows[activeIndex]) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
           const step = event.key === "ArrowDown" ? 1 : -1;
-          setHighlight({ query, index: (activeIndex + step + items.length) % items.length });
+          setHighlight({ query: listKey, index: (activeIndex + step + rows.length) % rows.length });
           return;
         }
-        if (event.key === "Tab" && !event.shiftKey) {
+        const tab = event.key === "Tab" && !event.shiftKey;
+        const enter = event.key === "Enter" && !event.shiftKey && !event.altKey;
+        if (tab || enter) {
           event.preventDefault();
-          pick(item, "tab");
-          return;
-        }
-        if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
-          event.preventDefault();
-          pick(item, "enter");
+          const item = items[activeIndex];
+          if (menuOpen && item) pick(item, tab ? "tab" : "enter");
+          else chooseOption(activeIndex);
           return;
         }
       }
@@ -352,7 +394,7 @@ export function ThreadComposer({
     // ↑ on the first visual line and ↓ on the last walk the sent messages (the menu and the pickers
     // took their arrows above; a selection or a modifier keeps the key for the textarea). Visual: a
     // wrapped line counts as several (lib/caretLine.ts).
-    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !menuOpen && picker.kind === null && isPlainArrow(event)) {
+    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !listOpen && picker.kind === null && isPlainArrow(event)) {
       const el = event.currentTarget;
       const up = event.key === "ArrowUp";
       if (up ? caretOnFirstLine(el) : caretOnLastLine(el)) {
@@ -390,11 +432,12 @@ export function ThreadComposer({
       }
       return;
     }
-    // Inside a code block not closed yet, Enter adds a line (the textarea does it); Cmd or Ctrl
-    // with Enter sends anyway.
-    if (composerEnter(composerKeyOf(event), text, event.currentTarget.selectionStart) === "send") {
+    // Which Enter sends, adds a line or sends the other way follows the settings
+    // (composerKeyAction); a line is the textarea's own work.
+    const action = composerKeyAction({ event: composerKeyOf(event), text, caret: event.currentTarget.selectionStart, prefs: composerPrefs, claudeTurn });
+    if (action === "send" || action === "queue" || action === "send-now") {
       event.preventDefault();
-      send(text);
+      send(text, action);
     }
   };
 
@@ -422,7 +465,9 @@ export function ThreadComposer({
         {pending.map((q) => (
           <PendingPanel key={q.requestId} sessionKey={session.key} question={q} onError={setError} />
         ))}
-        {error ? (
+        {error === UPLOADING ? (
+          <UploadingStatus share={uploadsShare(att.items)} />
+        ) : error ? (
           <div role="alert" className="flex items-start gap-2 rounded-lg bg-error-surface px-3 py-2 text-xs text-error-foreground">
             <CircleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0" />
             <span className="min-w-0 flex-1">{error}</span>
@@ -447,17 +492,25 @@ export function ThreadComposer({
             <div className="absolute inset-x-0 bottom-full z-30 mb-1.5">
               <SessionPicker picker={picker} provider={session.provider} listId={pickerListId} />
             </div>
-          ) : menuOpen ? (
-            <div className="absolute inset-x-0 bottom-full z-30 mb-1.5">
-              <ComposerCommandMenu
-                listId={listId}
-                items={items}
-                isLoading={!commandList.commands && !commandList.error}
-                error={commandList.error}
-                activeIndex={activeIndex}
-                onHighlight={(index) => setHighlight({ query, index })}
-                onSelect={(item) => pick(item, "click")}
-              />
+          ) : menuOpen || optionsOpen || guide ? (
+            <div className="absolute inset-x-0 bottom-full z-30 mb-1.5 flex flex-col gap-1.5">
+              {listOpen ? (
+                <ComposerCommandMenu
+                  listId={listId}
+                  items={rows}
+                  label={menuOpen ? "Commands" : guide?.optionKind === "flag" ? "Flags" : "Values"}
+                  isLoading={!commandList.commands && !commandList.error}
+                  error={commandList.error}
+                  activeIndex={activeIndex}
+                  onHighlight={(index) => setHighlight({ query: listKey, index })}
+                  onSelect={(index) => {
+                    const item = items[index];
+                    if (menuOpen && item) pick(item, "click");
+                    else chooseOption(index);
+                  }}
+                />
+              ) : null}
+              {guide ? <ComposerArgumentLine guide={guide} /> : null}
             </div>
           ) : null}
           {block ? (
@@ -495,10 +548,10 @@ export function ThreadComposer({
                   value={text}
                   aria-label="Message"
                   aria-autocomplete="list"
-                  aria-controls={picker.list?.rows.length ? pickerListId : menuOpen && items.length > 0 ? listId : undefined}
+                  aria-controls={picker.list?.rows.length ? pickerListId : listOpen && rows.length > 0 ? listId : undefined}
                   aria-activedescendant={
                     picker.list?.rows.length ? pickerOptionId(pickerListId, picker.active)
-                      : menuOpen && items.length > 0 ? commandOptionId(listId, activeIndex) : undefined
+                      : listOpen && rows.length > 0 ? commandOptionId(listId, activeIndex) : undefined
                   }
                   placeholder={recallable.length > 0 ? "Press ↑ to move the queued message back" : "Message"}
                   onChange={(event) => {
@@ -532,7 +585,7 @@ export function ThreadComposer({
                     </>
                   ) : inFence ? (
                     <span className="truncate" data-fence-enter-hint="">
-                      {FENCE_ENTER_HINT}
+                      {fenceHint}
                     </span>
                   ) : null}
                 </span>
@@ -543,30 +596,15 @@ export function ThreadComposer({
                     provider={session.provider}
                     sessionKey={session.key}
                     open={picker.kind === "model"}
-                    onToggle={toggleModelPicker}
+                    onToggle={onToggleModel}
                   />
                 ) : null}
                 {running && ownRun ? <StopButton onStop={interrupt} /> : null}
-                <Tooltip>
-                  {/* The span keeps the tooltip when the button is disabled (T3's submit tooltip). */}
-                  <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-                    <button
-                      type="submit"
-                      aria-label="Send"
-                      disabled={serverDown || sending || (text.trim() === "" && att.items.length === 0) || toSend.uploading}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition-colors enabled:cursor-pointer hover:bg-message-action-hover disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
-                    >
-                      {sending ? (
-                        <Spinner size="sm" aria-hidden />
-                      ) : (
-                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                          <path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      )}
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipPopup side="top">{serverDown ? "Disconnected from server" : (toSend.blocked ?? sendHint(session))}</TooltipPopup>
-                </Tooltip>
+                <SendButton
+                  disabled={serverDown || sending || (text.trim() === "" && att.items.length === 0) || toSend.uploading}
+                  sending={sending}
+                  tip={serverDown ? "Disconnected from server" : (toSend.blocked ?? (claudeTurn ? runningSendTitle(composerPrefs.whileRunning, IS_MAC) : sendHint(session)))}
+                />
               </div>
             </form>
           )}
@@ -575,6 +613,32 @@ export function ThreadComposer({
     </div>
   );
 }
+
+/** The send button: redrawn only when it enables, disables or changes its tooltip, not with every keystroke. */
+const SendButton = memo(function SendButton({ disabled, sending, tip }: { disabled: boolean; sending: boolean; tip: string }) {
+  return (
+    <Tooltip>
+      {/* The span keeps the tooltip when the button is disabled (T3's submit tooltip). */}
+      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+        <button
+          type="submit"
+          aria-label="Send"
+          disabled={disabled}
+          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition-colors enabled:cursor-pointer hover:bg-message-action-hover disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
+        >
+          {sending ? (
+            <Spinner size="sm" aria-hidden />
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+        </button>
+      </TooltipTrigger>
+      <TooltipPopup side="top">{tip}</TooltipPopup>
+    </Tooltip>
+  );
+});
 
 /** The stop action: a neutral round button with a rounded square (user request: not T3's red). */
 function StopButton({ onStop }: { onStop: () => void }) {
@@ -637,7 +701,7 @@ function OtherAnswerRow(props: { multi: boolean; value: string; onChange: (value
         aria-pressed={on}
         onClick={() => input.current?.focus()}
         className={cn(
-          "flex size-4 shrink-0 items-center justify-center border border-input",
+          "flex size-4 shrink-0 items-center justify-center border border-control-border",
           props.multi ? "rounded-sm" : "rounded-full",
           on && "border-primary bg-primary text-primary-foreground",
         )}
@@ -649,7 +713,7 @@ function OtherAnswerRow(props: { multi: boolean; value: string; onChange: (value
         value={props.value}
         onChange={(event) => props.onChange(event.currentTarget.value)}
         placeholder="Type your own"
-        className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-7 min-w-0 flex-1 rounded-md border border-control-border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
     </div>
   );
@@ -690,7 +754,7 @@ function QuestionForm(props: { requestId: string; questions: AskedQuestion[]; on
                 >
                   <span
                     className={cn(
-                      "mt-0.5 flex size-4 shrink-0 items-center justify-center border border-input",
+                      "mt-0.5 flex size-4 shrink-0 items-center justify-center border border-control-border",
                       q.multiSelect ? "rounded-sm" : "rounded-full",
                       on && "border-primary bg-primary text-primary-foreground",
                     )}
@@ -741,7 +805,7 @@ function ApprovalForm(props: { question: PendingQuestionView; onAnswer: (a: Reco
         value={feedback}
         onChange={(event) => setFeedback(event.currentTarget.value)}
         placeholder="Note for the decline (optional)"
-        className="h-8 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-8 rounded-md border border-control-border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       <div className="flex justify-end gap-2">
         <Button

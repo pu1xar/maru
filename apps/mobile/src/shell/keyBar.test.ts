@@ -1,23 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyLatches, BAR_ROWS, barKeyData, isModifier, NO_LATCHES, type BarKeyId } from "./keyBar.ts";
+import { applyLatches, barKeyData, NO_LATCHES, type BarKeyId } from "./keyBar.ts";
 
 const ctrl = { ctrl: true, alt: false };
 const alt = { ctrl: false, alt: true };
 const both = { ctrl: true, alt: true };
-
-test("the bar has two rows of ten keys, twenty distinct ids, each with a name", () => {
-  assert.equal(BAR_ROWS.length, 2);
-  assert.deepEqual(BAR_ROWS.map((r) => r.length), [10, 10]);
-  const ids = BAR_ROWS.flat().map((k) => k.id);
-  assert.equal(new Set(ids).size, 20);
-  for (const k of BAR_ROWS.flat()) {
-    assert.ok(k.name.length > 0 && k.label.length > 0, k.id);
-  }
-  // The keys the phone's keyboard lacks that the request names.
-  for (const id of ["esc", "tab", "ctrl", "up", "down", "left", "right", "pipe", "tilde"] as const) assert.ok(ids.includes(id), id);
-  assert.deepEqual(BAR_ROWS.flat().filter((k) => isModifier(k.id)).map((k) => k.id), ["ctrl", "alt"]);
-});
 
 test("keys send the bytes a terminal reads", () => {
   const send = (id: BarKeyId, appCursor = false) => barKeyData(id, NO_LATCHES, appCursor);

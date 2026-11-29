@@ -57,7 +57,7 @@ export function DisplayTab() {
 
   return (
     <View style={{ gap: 32 }}>
-      <SettingsSection title="Colors" headerAction={<SectionReset disabled={!colorsDiffer} onPress={() => set(COLOR_DEFAULTS)} />}>
+      <SettingsSection title="Colors" headerAction={<SectionReset section="Colors" disabled={!colorsDiffer}onPress={() => set(COLOR_DEFAULTS)} />}>
         <Row title="Theme" changed={prefs.theme !== COLOR_DEFAULTS.theme} onReset={() => set({ theme: COLOR_DEFAULTS.theme })}
           control={
             <Segmented label="Theme" items={THEME_OPTIONS} value={prefs.theme} onPick={(v) => set({ theme: normalizeTheme(v) })} />
@@ -85,20 +85,20 @@ export function DisplayTab() {
         </Row>
       </SettingsSection>
 
-      <SettingsSection title="Fonts and sizes" headerAction={<SectionReset disabled={!typeDiffers} onPress={() => set(TYPE_DEFAULTS)} />}>
+      <SettingsSection title="Fonts and sizes" headerAction={<SectionReset section="Fonts and sizes" disabled={!typeDiffers}onPress={() => set(TYPE_DEFAULTS)} />}>
         <Row title="UI font" changed={prefs.uiFont !== TYPE_DEFAULTS.uiFont} onReset={() => set({ uiFont: TYPE_DEFAULTS.uiFont })} status={prefs.uiFont === "system" ? null : fontNote}
           control={<SelectField bare label="UI font" value={prefs.uiFont} options={UI_FONT_OPTIONS} onChange={(v) => set({ uiFont: normalizeUiFont(v) })} />}
         />
         <Row title="UI scale" changed={prefs.uiScale !== TYPE_DEFAULTS.uiScale} onReset={() => set({ uiScale: TYPE_DEFAULTS.uiScale })}
           control={<NumberField label="UI scale" value={prefs.uiScale} {...NUMBER_ROWS.uiScale} onChange={(uiScale) => set({ uiScale })} />}
         />
-        <Row title="Conversation font" changed={prefs.chatFont !== TYPE_DEFAULTS.chatFont} onReset={() => set({ chatFont: TYPE_DEFAULTS.chatFont })} status={prefs.chatFont === "ui" || prefs.chatFont === "system" ? null : fontNote}
-          control={<SelectField bare label="Conversation font" value={prefs.chatFont} options={CHAT_FONT_OPTIONS} onChange={(v) => set({ chatFont: normalizeChatFont(v) })} />}
+        <Row title="Chat font" changed={prefs.chatFont !== TYPE_DEFAULTS.chatFont} onReset={() => set({ chatFont: TYPE_DEFAULTS.chatFont })} status={prefs.chatFont === "ui" || prefs.chatFont === "system" ? null : fontNote}
+          control={<SelectField bare label="Chat font" value={prefs.chatFont} options={CHAT_FONT_OPTIONS} onChange={(v) => set({ chatFont: normalizeChatFont(v) })} />}
         >
           <ChatTextPreview />
         </Row>
-        <Row title="Conversation text size" changed={prefs.chatText !== TYPE_DEFAULTS.chatText} onReset={() => set({ chatText: TYPE_DEFAULTS.chatText })}
-          control={<NumberField label="Conversation text size" value={prefs.chatText} {...NUMBER_ROWS.chatText} onChange={(chatText) => set({ chatText })} />}
+        <Row title="Chat text size" changed={prefs.chatText !== TYPE_DEFAULTS.chatText} onReset={() => set({ chatText: TYPE_DEFAULTS.chatText })}
+          control={<NumberField label="Chat text size" value={prefs.chatText} {...NUMBER_ROWS.chatText} onChange={(chatText) => set({ chatText })} />}
         />
         <Row title="Monospace font" description={monoNote ? `Code blocks, inline code, tool output and the terminal. ${monoNote}` : "Code blocks, inline code, tool output and the terminal"} changed={prefs.monoFont !== TYPE_DEFAULTS.monoFont} onReset={() => set({ monoFont: TYPE_DEFAULTS.monoFont })}
           control={<SelectField bare label="Monospace font" value={prefs.monoFont} options={MONO_FONT_OPTIONS} onChange={(v) => set({ monoFont: normalizeMonoFont(v) })} />}
@@ -135,7 +135,7 @@ export function DisplayTab() {
         />
       </SettingsSection>
 
-      <SettingsSection title="View" headerAction={<SectionReset disabled={!viewDiffers} onPress={() => set(VIEW_DEFAULTS)} />}>
+      <SettingsSection title="View" headerAction={<SectionReset section="View" disabled={!viewDiffers}onPress={() => set(VIEW_DEFAULTS)} />}>
         <Row title="Default view mode" changed={prefs.defaultViewMode !== VIEW_DEFAULTS.defaultViewMode} onReset={() => set({ defaultViewMode: VIEW_DEFAULTS.defaultViewMode })}
           control={
             <Segmented label="Default view mode" items={VIEW_MODE_OPTIONS} value={prefs.defaultViewMode} onPick={(v) => set({ defaultViewMode: v === "terminal" ? "terminal" : "chat" })} />
@@ -146,8 +146,9 @@ export function DisplayTab() {
   );
 }
 
-function SectionReset(props: { disabled: boolean; onPress: () => void }) {
-  return <Btn size="xs" variant="ghost-muted" label="Reset" disabled={props.disabled} onPress={props.onPress} />;
+/** A section's reset: the label names the section (the three read the same to a screen reader otherwise). */
+function SectionReset(props: { section: string; disabled: boolean; onPress: () => void }) {
+  return <Btn size="xs" variant="ghost-muted" label="Reset" accessibilityLabel={`Reset ${props.section}`} disabled={props.disabled} onPress={props.onPress} />;
 }
 
 /** A settings row: its title, the undo mark when the value is not the default, and the control. */
@@ -252,7 +253,7 @@ function ChatTextPreview() {
   const p = usePalette();
   return (
     <TextScopeProvider scope="chat">
-      <View accessibilityLabel="Conversation font preview" style={[styles.preview, { borderColor: p.border, backgroundColor: p.bg }]}>
+      <View accessibilityLabel="Chat font preview" style={[styles.preview, { borderColor: p.border, backgroundColor: p.bg }]}>
         <Markdown text="English and 한글 text together, with `inline code` inside 0O 1lI" />
       </View>
     </TextScopeProvider>

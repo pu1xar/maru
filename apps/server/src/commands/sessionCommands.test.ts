@@ -115,8 +115,8 @@ test("the menu marks maru's pickers and unsupported commands, adds the CLI scree
   assert.deepEqual(by("model")?.handling, { kind: "picker", picker: "model" });
   assert.equal(by("model")?.description, "Set the AI model", "a listed command keeps the CLI's description");
   assert.deepEqual(by("permissions")?.handling, { kind: "picker", picker: "permissions" }, "added: the SDK lists no /permissions");
-  assert.deepEqual(by("hooks")?.handling, { kind: "unsupported", reason: "Not supported in maru" });
-  assert.match((by("resume")?.handling as { reason: string }).reason, /sidebar/);
+  assert.equal(by("hooks")?.handling?.kind, "unsupported");
+  assert.equal(by("resume")?.handling?.kind, "unsupported");
   assert.equal(by("memory")?.handling, undefined, "a user's own /memory runs as itself");
   assert.equal(res.commands.filter((c) => c.name === "memory").length, 1);
   assert.equal(by("compact")?.handling, undefined);

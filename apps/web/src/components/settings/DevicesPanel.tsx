@@ -3,15 +3,15 @@
 // and desktop apps. Inside the desktop app (window.maruDesktop) the page shows this device and the
 // app's own update instead of device management, which a device token cannot reach. Drawn with the
 // settings rows (settingsLayout.tsx, after T3 Code) and the app's T3 dialog parts.
-import type { DesktopAppInfo, DesktopArtifact, DeviceInfo, DeviceKind, MaruDesktopBridge, MobileAppInfo, PairingClaimed, PairingOffer } from "@maru/shared";
-import { CheckIcon, CopyIcon, DownloadIcon, LaptopIcon, RotateCwIcon, SmartphoneIcon, TriangleAlertIcon } from "lucide-react";
+import { DEVICES_SETTINGS_PATH, type DesktopAppInfo, type DesktopArtifact, type DeviceInfo, type DeviceKind, type DeviceList, type MaruDesktopBridge, type MobileAppInfo, type PairingClaimed, type PairingOffer } from "@maru/shared";
+import { CheckIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, LaptopIcon, RotateCwIcon, SmartphoneIcon, TriangleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, describeError } from "~/projectsApi";
-import { APK_PATH, desktopDownloadPath, fetchDesktopApp, fetchDevices, fetchMobileApp, pairingStreamPath, removeDevice } from "~/lib/devicesApi";
+import { APK_PATH, desktopDownloadPath, fetchDesktopApp, fetchDevices, fetchMobileApp, isLoopbackServer, pairingStreamPath, readPairingProblem, removeDevice } from "~/lib/devicesApi";
 import { desktopBridge, describeDesktopUpdate, useDesktopUpdate } from "~/lib/desktopBridge";
 import { formatSize, formatWhen } from "./parts";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsPageContainer, SettingsRow, SettingsSection, useRestoreFocus } from "./settingsLayout";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -35,7 +35,10 @@ function readError(e: unknown): string {
   return e instanceof ApiError && e.status === 404 ? "This server has no device support (404)" : describeError(e);
 }
 
-const KIND_LABEL: Record<DeviceKind, string> = { android: "Android", desktop: "desktop" };
+const KIND_LABEL: Record<DeviceKind, string> = { android: "Android", desktop: "Desktop" };
+
+/** How long the pairing dialog waits for the server's code before it says the server is not answering. */
+const PAIRING_WAIT_MS = 10_000;
 
 /** One server read with its own sequence: an answer to an older read (overtaken by a retry) is dropped. */
 function useRead<T>(read: () => Promise<T>): [Loaded<T>, () => void] {
@@ -82,19 +85,41 @@ export function DevicesPanel() {
 
 /** The browser's device management: the list, removing one, and pairing a new phone or desktop app. */
 function DevicesSection() {
-  const [devices, retryDevices] = useRead(fetchDevices);
+  const [devices, retryDevices] = useRead<DeviceList>(fetchDevices);
   const [pairing, setPairing] = useState<DeviceKind | null>(null);
   const [removing, setRemoving] = useState<DeviceInfo | null>(null);
+  const focus = useRestoreFocus("[data-connect-device]");
+  const list = devices.state === "ok" ? devices.value.devices : [];
+  // An older server does not say; it is taken as on, and the dialog reads the reason if it is not.
+  const pairingOff = devices.state === "ok" && devices.value.pairingAvailable === false;
   return (
     <SettingsSection
       title="Connected devices"
       headerAction={
         <div className="flex gap-1.5">
-          <Button size="xs" variant="outline" onClick={() => setPairing("android")}>
+          <Button
+            size="xs"
+            variant="outline"
+            data-connect-device=""
+            disabled={pairingOff}
+            onClick={(event) => {
+              focus.remember(event.currentTarget);
+              setPairing("android");
+            }}
+          >
             <SmartphoneIcon />
             Connect Android
           </Button>
-          <Button size="xs" variant="outline" onClick={() => setPairing("desktop")}>
+          <Button
+            size="xs"
+            variant="outline"
+            data-connect-device=""
+            disabled={pairingOff}
+            onClick={(event) => {
+              focus.remember(event.currentTarget);
+              setPairing("desktop");
+            }}
+          >
             <LaptopIcon />
             Connect desktop
           </Button>
@@ -103,23 +128,65 @@ function DevicesSection() {
     >
       {devices.state === "loading" ? <SettingsRow title="Loading" /> : null}
       {devices.state === "error" ? <ReadFailed error={devices.error} onRetry={retryDevices} /> : null}
-      {devices.state === "ok" && devices.value.length === 0 ? <SettingsRow title="No connected devices" /> : null}
-      {(devices.state === "ok" ? devices.value : []).map((d) => (
+      {pairingOff ? (
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-2">
+              <TriangleAlertIcon className="size-3.5 text-warning-foreground" />
+              Connecting devices is off
+            </span>
+          }
+          description="The server has no device port, so apps cannot connect. Set MARU_DEVICE_PORT (for example 8025) in the server's environment and restart maru. To reach it from outside this computer, also put an HTTPS tunnel on that port and set MARU_DEVICE_URL to its address (see the README, Android app)"
+          control={
+            <Button size="xs" variant="outline" onClick={retryDevices}>
+              <RotateCwIcon />
+              Check again
+            </Button>
+          }
+        />
+      ) : null}
+      {devices.state === "ok" && list.length === 0 ? (
+        <SettingsRow
+          title="No connected devices"
+          description={
+            pairingOff ? undefined : (
+              <>
+                To connect a phone:
+                <ol className="mt-1 list-decimal ps-4">
+                  <li>Install the Android app (see Android app below)</li>
+                  <li>Press Connect Android</li>
+                  <li>Scan the QR code in the app</li>
+                </ol>
+                A desktop app connects the same way with Connect desktop
+              </>
+            )
+          }
+        />
+      ) : null}
+      {list.map((d) => (
         <SettingsRow
           key={d.id}
           title={d.name}
           description={`${KIND_LABEL[d.kind ?? "android"]}, connected ${formatWhen(d.createdAt)}, last used ${d.lastUsedAt ? formatWhen(d.lastUsedAt) : "never"}`}
           control={
-            <Button size="xs" variant="destructive-outline" onClick={() => setRemoving(d)}>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={(event) => {
+                focus.remember(event.currentTarget);
+                setRemoving(d);
+              }}
+            >
               Disconnect
             </Button>
           }
         />
       ))}
-      <PairingDialog kind={pairing} onClose={() => setPairing(null)} onPaired={retryDevices} />
+      <PairingDialog kind={pairing} finalFocus={focus.finalFocus} onClose={() => setPairing(null)} onPaired={retryDevices} />
       <RemoveDialog
         device={removing}
-        title={removing ? `Disconnect ${removing.name}` : ""}
+        finalFocus={focus.finalFocus}
+        title={removing ? `Disconnect ${removing.name}?` : ""}
         detail="This device's token is blocked at once and open connections are closed. Pair it again to use it later."
         onClose={() => setRemoving(null)}
         run={async () => {
@@ -150,23 +217,44 @@ function ThisDesktopSection({ bridge }: { bridge: MaruDesktopBridge }) {
         title={device?.name ?? "Loading"}
         description={device ? `desktop, server ${device.server}` : undefined}
         control={
-          <Button size="xs" variant="destructive-outline" onClick={() => setUnpairing(true)}>
+          <Button size="xs" variant="outline" onClick={() => setUnpairing(true)}>
             Disconnect
           </Button>
         }
       />
       <SettingsRow
-        title="App"
-        description={describeDesktopUpdate(update, bridge.version)}
+        title={
+          update?.status === "error" ? (
+            <span className="inline-flex items-center gap-2">
+              <TriangleAlertIcon className="size-3.5 text-destructive-foreground" />
+              App update failed
+            </span>
+          ) : update?.status === "downloaded" ? (
+            <span className="inline-flex items-center gap-2">
+              <CheckIcon className="size-3.5 text-success-foreground" />
+              App update ready
+            </span>
+          ) : (
+            "App"
+          )
+        }
+        description={
+          update?.status === "error" ? (
+            <span className="text-destructive-foreground">{describeDesktopUpdate(update, bridge.version)}</span>
+          ) : (
+            describeDesktopUpdate(update, bridge.version)
+          )
+        }
         control={
           update?.status === "downloaded" ? (
             <Button size="xs" variant="outline" onClick={() => void bridge.installUpdate()}>
               <RotateCwIcon />
-              Restart
+              Restart to update
             </Button>
           ) : (
             <Button size="xs" variant="outline" disabled={busy} onClick={() => void bridge.checkForUpdate()}>
-              Check for updates
+              {update?.status === "checking" ? <Spinner className="size-3.5" /> : update?.status === "error" ? <RotateCwIcon /> : null}
+              {update?.status === "error" ? "Retry" : "Check for updates"}
             </Button>
           )
         }
@@ -174,6 +262,14 @@ function ThisDesktopSection({ bridge }: { bridge: MaruDesktopBridge }) {
       <SettingsRow
         title="Other devices"
         description="Manage devices in maru on the web, in a browser"
+        control={
+          bridge.openInBrowser ? (
+            <Button size="xs" variant="outline" onClick={() => void bridge.openInBrowser?.(DEVICES_SETTINGS_PATH)}>
+              <ExternalLinkIcon />
+              Open in browser
+            </Button>
+          ) : undefined
+        }
       />
       <RemoveDialog
         device={unpairing ? { id: "", name: device?.name ?? "" } : null}
@@ -249,9 +345,16 @@ function AppRows({ app }: { app: MobileAppInfo }) {
   return (
     <>
       <SettingsRow
-        title="APK"
-        description={apk ? `${apk.version ? `${apk.version}, ` : ""}built ${formatWhen(Date.parse(apk.builtAt))}, ${formatSize(apk.size)}, runtime ${apk.runtimeVersion.slice(0, 12)}` : "No APK build"}
-        status={stale ? "Runtime version differs from the update, a new APK is needed" : undefined}
+        title="Install file (APK)"
+        description={apk ? `${apk.version ? `Version ${apk.version}, ` : ""}built ${formatWhen(Date.parse(apk.builtAt))}, ${formatSize(apk.size)}` : "No APK build"}
+        status={
+          stale ? (
+            <span className="inline-flex items-start gap-1.5 text-warning-foreground">
+              <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+              <span>This APK is older than the update below, so phones that install it cannot take the update. Build and download a new APK</span>
+            </span>
+          ) : undefined
+        }
         control={
           apk ? (
             <Button size="xs" variant="outline" render={<a href={APK_PATH} download={apk.file} />}>
@@ -262,11 +365,15 @@ function AppRows({ app }: { app: MobileAppInfo }) {
         }
       />
       <SettingsRow
-        title="Update"
+        title="Update for installed apps"
         description={
-          update
-            ? `${update.version ? `${update.version}, ` : ""}signed ${formatWhen(Date.parse(update.createdAt))}, id ${update.id.slice(0, 8)}, runtime ${update.runtimeVersion.slice(0, 12)}`
-            : "No OTA update"
+          update ? (
+            <span title={`Update id ${update.id}, runtime ${update.runtimeVersion}`}>
+              {update.version ? `Version ${update.version}, ` : ""}published {formatWhen(Date.parse(update.createdAt))}. Installed apps take it from this server
+            </span>
+          ) : (
+            "No update published"
+          )
         }
       />
     </>
@@ -283,46 +390,82 @@ type PairingState =
  * Holds the pairing stream open while the dialog is open: the server's code works only that long,
  * and once. Closing the dialog closes the stream and so the code. A phone reads the QR; a desktop
  * app takes the link (pasted, or opened on this computer) or the server address and short code.
+ *
+ * A stream that does not open gets its reason read (the server's 503 says the device port is off),
+ * and a server that stops answering ends the wait after PAIRING_WAIT_MS; both end in a Retry.
  */
-function PairingDialog(props: { kind: DeviceKind | null; onClose: () => void; onPaired: () => void }) {
+function PairingDialog(props: { kind: DeviceKind | null; finalFocus: () => HTMLElement | boolean; onClose: () => void; onPaired: () => void }) {
   const { kind, onPaired } = props;
   const [state, setState] = useState<PairingState>({ phase: "connecting" });
-  const [copied, setCopied] = useState(false);
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const [attempt, setAttempt] = useState(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the event stream is the pairing code's lifetime
   useEffect(() => {
     if (!kind) return;
     setState({ phase: "connecting" });
-    setCopied(false);
+    setCopy("idle");
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const startTimer = () => {
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        if (!live) return;
+        es.close();
+        setState({ phase: "failed", error: "The server is not answering. It may have stopped or restarted" });
+      }, PAIRING_WAIT_MS);
+    };
+    const stopTimer = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
     const es = new EventSource(pairingStreamPath(kind));
-    es.addEventListener("code", (e) => setState({ phase: "open", offer: JSON.parse((e as MessageEvent<string>).data) as PairingOffer }));
+    startTimer();
+    es.addEventListener("code", (e) => {
+      stopTimer();
+      setState({ phase: "open", offer: JSON.parse((e as MessageEvent<string>).data) as PairingOffer });
+    });
     es.addEventListener("claimed", (e) => {
       // Closed before the server ends the stream, so EventSource does not reconnect for a new code.
+      stopTimer();
       es.close();
       setState({ phase: "claimed", device: (JSON.parse((e as MessageEvent<string>).data) as PairingClaimed).device });
       onPaired();
     });
     es.onerror = () => {
-      if (es.readyState === EventSource.CLOSED) setState({ phase: "failed", error: "The server could not open pairing" });
-      else setState({ phase: "connecting" });
+      if (es.readyState === EventSource.CLOSED) {
+        // The server refused the stream; its answer has the reason, which an EventSource cannot show.
+        stopTimer();
+        void readPairingProblem(kind).then((why) => live && setState({ phase: "failed", error: why ?? "The server could not open pairing" }));
+      } else {
+        setState({ phase: "connecting" });
+        startTimer();
+      }
     };
-    return () => es.close();
-  }, [kind, onPaired]);
+    return () => {
+      live = false;
+      stopTimer();
+      es.close();
+    };
+  }, [kind, onPaired, attempt]);
 
-  const copy = (text: string) => {
-    void navigator.clipboard.writeText(text).then(() => setCopied(true), () => setCopied(false));
+  const copyLink = (text: string) => {
+    navigator.clipboard.writeText(text).then(() => setCopy("copied"), () => setCopy("failed"));
   };
   const desktop = kind === "desktop";
+  const loopback = state.phase === "open" && isLoopbackServer(state.offer.server);
 
   return (
     <Dialog open={kind !== null} onOpenChange={(next) => !next && props.onClose()}>
-      <DialogPopup className="sm:max-w-md">
+      <DialogPopup className="sm:max-w-md" finalFocus={props.finalFocus}>
         <DialogHeader>
           <DialogTitle>{desktop ? "Connect desktop app" : "Connect new device"}</DialogTitle>
           <DialogDescription>
-            {desktop
-              ? "On this computer, press Open in app. On another computer, enter the server address and code on the app's connect screen. It works once, while this window is open."
-              : "Scan the QR in the maru app or paste the link. It works once, while this window is open."}
+            {state.phase === "claimed"
+              ? "The device is connected. You can close this window"
+              : desktop
+                ? "On this computer, press Open in the app on this computer. On another computer, type the server address and code on the app's connect screen. The code works once, while this window is open."
+                : "Scan the QR in the maru app, or paste the link in it. The code works once, while this window is open."}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="flex flex-col items-center gap-3">
@@ -332,12 +475,29 @@ function PairingDialog(props: { kind: DeviceKind | null; onClose: () => void; on
               Creating code
             </div>
           ) : null}
-          {state.phase === "failed" ? <p className="py-8 text-sm text-destructive-foreground">{state.error}</p> : null}
+          {state.phase === "failed" ? (
+            <div role="alert" className="flex flex-col items-center gap-3 py-6 text-center">
+              <TriangleAlertIcon className="size-6 text-warning-foreground" />
+              <p className="max-w-sm text-sm text-pretty">{state.error}</p>
+              <Button size="xs" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+                <RotateCwIcon />
+                Retry
+              </Button>
+            </div>
+          ) : null}
           {state.phase === "claimed" ? (
             <div className="flex h-60 flex-col items-center justify-center gap-2 text-sm">
               <CheckIcon className="size-8 text-success-foreground" />
               <span>{state.device.name} connected</span>
             </div>
+          ) : null}
+          {loopback ? (
+            <p role="alert" className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/8 px-3 py-2 text-xs text-pretty text-warning-foreground">
+              <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+              <span>
+                This address only works on this computer, so {desktop ? "an app on another computer" : "a phone"} cannot use it. Open maru from the address the {desktop ? "other computer" : "phone"} can reach, or set MARU_DEVICE_URL to that address and restart maru
+              </span>
+            </p>
           ) : null}
           {state.phase === "open" && desktop ? (
             <>
@@ -354,25 +514,25 @@ function PairingDialog(props: { kind: DeviceKind | null; onClose: () => void; on
                   <LaptopIcon />
                   Open in the app on this computer
                 </Button>
-                <Button size="xs" variant="outline" onClick={() => copy(state.offer.link)}>
-                  {copied ? <CheckIcon /> : <CopyIcon />}
-                  {copied ? "Copied" : "Copy link"}
+                <Button size="xs" variant="outline" onClick={() => copyLink(state.offer.link)}>
+                  {copy === "copied" ? <CheckIcon /> : <CopyIcon />}
+                  {copy === "copied" ? "Copied" : "Copy link"}
                 </Button>
               </div>
             </>
           ) : null}
           {state.phase === "open" && !desktop ? (
             <>
-              <div className="rounded-xl bg-white p-3">
+              <div className={loopback ? "rounded-xl bg-white p-3 opacity-40" : "rounded-xl bg-white p-3"}>
                 <QRCodeSvg value={state.offer.link} size={224} level="M" title="Pairing QR" />
               </div>
               <p className="text-center text-xs text-muted-foreground">
                 Server <span className="font-mono">{state.offer.server}</span>
               </p>
               <div className="flex flex-wrap justify-center gap-2">
-                <Button size="xs" variant="outline" onClick={() => copy(state.offer.link)}>
-                  {copied ? <CheckIcon /> : <CopyIcon />}
-                  {copied ? "Copied" : "Copy link"}
+                <Button size="xs" variant="outline" onClick={() => copyLink(state.offer.link)}>
+                  {copy === "copied" ? <CheckIcon /> : <CopyIcon />}
+                  {copy === "copied" ? "Copied" : "Copy link"}
                 </Button>
                 <Button size="xs" variant="outline" render={<a href={state.offer.link} />}>
                   <SmartphoneIcon />
@@ -380,6 +540,12 @@ function PairingDialog(props: { kind: DeviceKind | null; onClose: () => void; on
                 </Button>
               </div>
             </>
+          ) : null}
+          {state.phase === "open" && copy === "failed" ? (
+            <div role="alert" className="flex w-full flex-col gap-1 text-xs">
+              <span className="text-destructive-foreground">The browser did not allow copying. Select the link and copy it</span>
+              <span className="rounded-md border border-border px-2 py-1 font-mono break-all select-all">{state.offer.link}</span>
+            </div>
           ) : null}
         </DialogPanel>
         <DialogFooter>
@@ -391,7 +557,7 @@ function PairingDialog(props: { kind: DeviceKind | null; onClose: () => void; on
 }
 
 /** A confirm for cutting a device off: the web's 끊기, or the desktop app unpairing itself. */
-function RemoveDialog(props: { device: Pick<DeviceInfo, "id" | "name"> | null; title: string; detail: string; onClose: () => void; run: () => Promise<void> }) {
+function RemoveDialog(props: { device: Pick<DeviceInfo, "id" | "name"> | null; finalFocus?: () => HTMLElement | boolean; title: string; detail: string; onClose: () => void; run: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const go = async () => {
@@ -408,7 +574,7 @@ function RemoveDialog(props: { device: Pick<DeviceInfo, "id" | "name"> | null; t
   };
   return (
     <Dialog open={props.device !== null} onOpenChange={(next) => !next && !busy && props.onClose()}>
-      <DialogPopup className="sm:max-w-md" showCloseButton={false}>
+      <DialogPopup className="sm:max-w-md" showCloseButton={false} finalFocus={props.finalFocus}>
         <DialogHeader>
           <DialogTitle>{props.title}</DialogTitle>
           <DialogDescription>{props.detail}</DialogDescription>

@@ -16,11 +16,12 @@ import {
   stampTime,
   type TermBlock,
 } from "../../../../web/src/components/terminal/terminalModel.ts";
-import { queuedStateLabel } from "../../../../web/src/lib/queuedMessages.logic.ts";
+import { queuedAttachments, queuedStateLabel } from "../../../../web/src/lib/queuedMessages.logic.ts";
 import { linesBefore } from "../../lib/terminalView.logic.ts";
 import type { TerminalBlocksView } from "../../lib/useTerminalBlocks.ts";
 import { sendMovedList } from "../../lib/timelineView.ts";
-import { Block } from "./TerminalBlocks.tsx";
+import { useReduceMotion } from "../../lib/useReduceMotion.ts";
+import { Block, SentAttachments } from "./TerminalBlocks.tsx";
 import { Blank, Cells, R, Selectable, T, TermButton, TextRole, useTerm } from "./term.tsx";
 
 const FOLLOW_TOP_SLACK = 0.4;
@@ -53,7 +54,9 @@ function ProgressLine(props: { runKey: string; startedAt: string | null; outputT
   const started = props.startedAt ? Date.parse(props.startedAt) : NaN;
   const elapsed = Number.isFinite(started) ? now - started : 0;
   // The verb shifts between the Claude color and its shimmer (index.css term-shimmer, 2s).
-  const shimmer = Math.floor(now / 1000) % 2 === 1;
+  // It holds still under the phone's reduce motion (index.css: term-claude-shimmer has no animation then).
+  const reduce = useReduceMotion();
+  const shimmer = !reduce && Math.floor(now / 1000) % 2 === 1;
   return (
     <T>
       <R c="claude">{SPINNER_FRAMES[frame]}</R>
@@ -90,6 +93,7 @@ function QueuedLines(props: {
                 </TextRole>
               </View>
             </View>
+            <SentAttachments attachments={queuedAttachments(s.attachments)} />
             {failed ? <T c="err">{`  ${s.error ?? "Not sent"}`}</T> : null}
             {s.state === "taken" ? null : (
               <View style={[styles.row, { paddingLeft: 2 * cellW, gap: 8 }]}>
@@ -200,7 +204,7 @@ export function TerminalTimeline(props: {
       </View>
     ) : null;
 
-  const empty = blocks.length === 0 && !run.isWorking && props.queued.length === 0;
+  const empty = blocks.length === 0 && !run.isWorking;
   return (
     <FlatList
       ref={listRef}
@@ -215,7 +219,7 @@ export function TerminalTimeline(props: {
       onEndReachedThreshold={FOLLOW_TOP_SLACK}
       ListFooterComponent={
         snapshot.hasMoreBefore || props.loadingOlder ? (
-          <View style={styles.history}>
+          <View style={[styles.history, { marginBottom: grid.lineHeight }]}>
             {props.loadingOlder ? <T c="dim">Loading earlier history</T> : <TermButton label="Load earlier history" onPress={props.onLoadOlder} />}
           </View>
         ) : empty ? (
@@ -234,6 +238,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row" },
   fill: { flex: 1, minWidth: 0 },
   content: { paddingHorizontal: 10, paddingTop: 3, paddingBottom: 3 },
-  history: { alignItems: "center", marginBottom: 8 },
+  history: { alignItems: "center" },
   stateLabel: { alignSelf: "center" },
 });

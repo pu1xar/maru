@@ -8,7 +8,8 @@ import { Pressable, StyleSheet, View, type StyleProp, type TextStyle, type ViewS
 import { Text, TextInput } from "../ui/Text.tsx";
 import type { TerminalTokens } from "../../../../web/src/lib/terminalTheme.logic.ts";
 import { TERMINAL_FAMILY } from "../../lib/appearance.logic.ts";
-import type { TerminalGrid } from "../../lib/terminalView.logic.ts";
+import { drawableChildren } from "../../lib/terminalGlyphs.ts";
+import { boldInheritsRole, type TerminalGrid } from "../../lib/terminalView.logic.ts";
 
 /** A color role of the terminal: the web's `.term-<role>` classes. */
 export type Role =
@@ -126,6 +127,9 @@ export interface RunProps {
 
 const SelectableCtx = createContext(false);
 
+/** Whether the text around a run is a colored role's (terminalView.logic.ts boldInheritsRole). */
+const InheritCtx = createContext(false);
+
 /** Text inside can be selected and copied by a long press (the web's text selection); a row that has its own long press stays off it. */
 export function Selectable(props: { on: boolean; children: ReactNode }) {
   return <SelectableCtx value={props.on}>{props.children}</SelectableCtx>;
@@ -136,13 +140,14 @@ export function T(props: RunProps) {
   const { tokens } = useTerm();
   const base = useBaseStyle();
   const selectable = use(SelectableCtx);
+  const inherits = boldInheritsRole(props.c);
   return (
     <Text
       numberOfLines={props.numberOfLines}
       selectable={props.selectable ?? selectable}
       style={[base, runStyle(tokens, props, true), props.style]}
     >
-      {props.children}
+      <InheritCtx value={inherits}>{drawableChildren(props.children)}</InheritCtx>
     </Text>
   );
 }
@@ -150,20 +155,23 @@ export function T(props: RunProps) {
 /** A styled run inside a T (nested text keeps the parent's size and row height). */
 export function R(props: RunProps) {
   const { tokens } = useTerm();
+  const inherits = use(InheritCtx);
+  // Bold text of the default color is the profile's bold color unless the text around it is a colored role's.
+  const own = !inherits;
   return (
-    <Text onPress={props.onPress} style={[{ fontFamily: TERMINAL_FAMILY }, runStyle(tokens, props, false), props.style]}>
-      {props.children}
+    <Text onPress={props.onPress} style={[{ fontFamily: TERMINAL_FAMILY }, runStyle(tokens, props, own), props.style]}>
+      {drawableChildren(props.children)}
     </Text>
   );
 }
 
-function runStyle(tokens: TerminalTokens, p: RunProps, own: boolean): TextStyle {
+function runStyle(tokens: TerminalTokens, p: RunProps, boldColor: boolean): TextStyle {
   const style: { -readonly [K in keyof TextStyle]: TextStyle[K] } = {};
   if (p.c) style.color = roleColor(tokens, p.c);
   if (p.bold) {
     style.fontWeight = "bold";
-    // iTerm draws bold text of the default color in the profile's bold color; a run inside colored text keeps that color.
-    if (!p.c && own) style.color = tokens.bold;
+    // iTerm draws bold text of the default color in the profile's bold color; a run inside a colored role's text keeps that color.
+    if (!p.c && boldColor) style.color = tokens.bold;
   }
   if (p.italic) style.fontStyle = "italic";
   const lines = [p.underline ? "underline" : null, p.strike ? "line-through" : null].filter(Boolean);
@@ -205,15 +213,17 @@ export function Prefixed(props: { n: number; mark: string; role?: Role | undefin
 }
 
 /** A tappable text button in the terminal's own style: `[label]`, 44dp tall for a finger (the CLI's keys have no touch counterpart without one). */
-export function TermButton(props: { label: string; onPress: () => void; disabled?: boolean; accessibilityLabel?: string; role?: "dim" | "accent" | "err" }) {
+export function TermButton(props: { label: string; onPress: () => void; onLongPress?: () => void; disabled?: boolean; accessibilityLabel?: string; accessibilityHint?: string; role?: "dim" | "accent" | "err" }) {
   const { grid } = useTerm();
   const pad = Math.max(0, (44 - grid.lineHeight) / 2);
   return (
     <Pressable
       onPress={props.onPress}
+      onLongPress={props.onLongPress}
       disabled={props.disabled}
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
+      accessibilityHint={props.accessibilityHint}
       accessibilityState={{ disabled: props.disabled === true }}
       style={{ paddingVertical: pad, paddingRight: 8, opacity: props.disabled ? 0.5 : 1 }}
     >

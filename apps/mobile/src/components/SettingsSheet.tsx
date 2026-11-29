@@ -6,15 +6,16 @@
 // section of the desktop app, and the "Android app" section): sections of grouped rows with a title, a
 // description and a control. Says when the server's update needs a newer APK (its runtime version,
 // the native fingerprint, differs from this app's). Unpairing asks first, in the web's RemoveDialog
-// words.
+// words (lib/settingsText.ts keeps the phrases the web also has). The sheet is as tall as a sheet
+// can be whatever the tab, so the tab row stays where the finger found it.
 import { useEffect, useState } from "react";
-import { View } from "react-native";
-import { DownloadIcon } from "lucide-react-native";
+import { Linking, View } from "react-native";
+import { DownloadIcon, ExternalLinkIcon } from "lucide-react-native";
 import * as Updates from "expo-updates";
-import type { MobileAppInfo, SessionSummary } from "@maru/shared";
+import { DEVICES_SETTINGS_PATH, type MobileAppInfo, type SessionSummary } from "@maru/shared";
 import { fetchAppInfo, type Pairing } from "../lib/pairing.ts";
 import { INSTALL_HEADLINE, installDetail, installStatus } from "../lib/apkUpdate.logic.ts";
-import { describeApk, describeAppUpdate, describeServerUpdate, updateBusy, type AppUpdateState } from "../lib/settingsText.ts";
+import { CHECK_FOR_UPDATES, DISCONNECT_DETAIL, OTHER_DEVICES, describeApk, describeAppUpdate, describeRunning, describeServerUpdate, updateBusy, type AppUpdateState } from "../lib/settingsText.ts";
 import { describeApkDownload, useApkDownload } from "../lib/useInstall.ts";
 import { releaseHeadline } from "../lib/releaseCheck.logic.ts";
 import { RELEASES_REPO, useRelease } from "../lib/useRelease.ts";
@@ -24,24 +25,29 @@ import { PUSH_STATUS_TEXT, type PushStatus } from "../lib/pushData.ts";
 import { Btn } from "./ui/Btn.tsx";
 import { SettingsRow, SettingsSection } from "./ui/SettingsParts.tsx";
 import { AccountsTab } from "./settings/AccountsTab.tsx";
+import { ChatTab } from "./settings/ChatTab.tsx";
 import { DisplayTab } from "./settings/DisplayTab.tsx";
 import { ManageTab } from "./settings/ManageTab.tsx";
 import { useNow } from "./timeline/useNow.ts";
 import { Segmented } from "./ui/Fields.tsx";
 import { Sheet } from "./ui/Sheet.tsx";
 
-type Tab = "sessions" | "accounts" | "display" | "devices";
+export type SettingsTab = "sessions" | "accounts" | "display" | "chat" | "devices";
+type Tab = SettingsTab;
 
 /** The web's page order. */
 const TABS: readonly { value: Tab; label: string }[] = [
+  { value: "display", label: "Appearance" },
+  { value: "chat", label: "Chat" },
   { value: "sessions", label: "Sessions" },
   { value: "accounts", label: "Accounts" },
-  { value: "display", label: "Appearance" },
   { value: "devices", label: "Devices" },
 ];
 
 export function SettingsSheet(props: {
   open: boolean;
+  /** The tab to open on (the first-run note opens Accounts); the last one picked when absent. */
+  openTab?: SettingsTab | null;
   pairing: Pairing;
   push: PushStatus;
   /** The list's sessions as /ws keeps them. */
@@ -61,12 +67,16 @@ export function SettingsSheet(props: {
   const [unpairing, setUnpairing] = useState(false);
 
   useEffect(() => {
+    if (props.open && props.openTab) setTab(props.openTab);
+  }, [props.open, props.openTab]);
+  useEffect(() => {
     if (!props.open) return;
     fetchAppInfo(props.pairing).then(setInfo, () => setInfo(null));
   }, [props.open, props.pairing]);
 
-  const runtime = Updates.runtimeVersion ?? "-";
-  const install = installStatus(info, Updates.runtimeVersion ?? null);
+  // An empty runtime version (a build without updates) is as absent as a missing one.
+  const runtime = Updates.runtimeVersion || null;
+  const install = installStatus(info, runtime);
   const download = useApkDownload(props.pairing);
   const github = useRelease();
 
@@ -80,7 +90,7 @@ export function SettingsSheet(props: {
         // "up to date" is only said after the runtimes were compared.
         const fresh = await fetchAppInfo(props.pairing);
         setInfo(fresh);
-        const s = installStatus(fresh, Updates.runtimeVersion ?? null);
+        const s = installStatus(fresh, runtime);
         return setUpdate({ status: s.kind === "install" || s.kind === "no-apk" ? "needs-install" : "up-to-date" });
       }
       setUpdate({ status: "downloading" });
@@ -92,7 +102,7 @@ export function SettingsSheet(props: {
     }
   };
 
-  const running = Updates.isEmbeddedLaunch ? "Bundled in APK" : `Update ${Updates.updateId?.slice(0, 8) ?? "-"}`;
+  const running = describeRunning(Updates.isEmbeddedLaunch, Updates.updateId);
   const push = props.push.state === "failed" ? `${PUSH_STATUS_TEXT.failed}: ${props.push.error}` : PUSH_STATUS_TEXT[props.push.state];
 
   return (
@@ -101,7 +111,8 @@ export function SettingsSheet(props: {
         open={props.open}
         onClose={props.onClose}
         title="Settings"
-        headerExtra={<Segmented label="Settings tabs" items={TABS} value={tab} onPick={(v) => setTab(v as Tab)} />}
+        fixedHeight
+        headerExtra={<Segmented label="Settings tabs" items={TABS} value={tab} onPick={(v) => setTab(v as Tab)} scroll />}
       >
         {tab === "sessions" ? (
           <View style={{ gap: 32 }}>
@@ -110,6 +121,7 @@ export function SettingsSheet(props: {
         ) : null}
         {tab === "accounts" ? <AccountsTab pairing={props.pairing} /> : null}
         {tab === "display" ? <DisplayTab /> : null}
+        {tab === "chat" ? <ChatTab /> : null}
         {tab === "devices" ? (
         <View style={{ gap: 32 }}>
           <SettingsSection title="This device">
@@ -120,11 +132,15 @@ export function SettingsSheet(props: {
             />
             <SettingsRow
               title="App"
-              description={describeAppUpdate(update, APP_VERSIONS.running ?? "-")}
-              status={`Running ${running}`}
-              control={<Btn size="xs" variant="outline" label="Check for update" disabled={updateBusy(update)} onPress={() => void check()} />}
+              description={describeAppUpdate(update, APP_VERSIONS.running)}
+              status={running}
+              control={<Btn size="xs" variant="outline" label={CHECK_FOR_UPDATES} disabled={updateBusy(update)} onPress={() => void check()} />}
             />
-            <SettingsRow title="Other devices" description="Manage devices in maru web in a browser" />
+            <SettingsRow
+              title="Other devices"
+              description={OTHER_DEVICES}
+              control={<Btn size="xs" variant="outline" icon={<ExternalLinkIcon size={14} color={p.muted} />} label="Open in browser" onPress={() => void Linking.openURL(`${props.pairing.server}${DEVICES_SETTINGS_PATH}`)} />}
+            />
           </SettingsSection>
           <SettingsSection title="Android app">
             <SettingsRow
@@ -167,7 +183,7 @@ export function SettingsSheet(props: {
         open={unpairing}
         onClose={() => setUnpairing(false)}
         title="Disconnect this device?"
-        description="The server deletes this device's token and the app returns to the pairing screen. To use it again, pair it anew from the web."
+        description={DISCONNECT_DETAIL}
         closeButton={false}
         footer={
           <>

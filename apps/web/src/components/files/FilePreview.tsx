@@ -40,11 +40,10 @@ import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { formatBytes } from "../settings/parts.logic";
 import { codeBody, displayColumns, lineAt, lineOffsets, lineRange, widestLine } from "./codeLines";
+import { basenameOf, dirnameOf, failureOf, lineCount, viewFromResponse, type TextPage } from "./filePreview.logic";
 import { plural } from "../../lib/plural.ts";
 
 const ChatMarkdown = lazy(() => import("../ChatMarkdown"));
-
-type TextPage = Extract<FileView, { kind: "text" }>;
 
 type Loaded =
   | { status: "loading" }
@@ -52,43 +51,11 @@ type Loaded =
   | { status: "ready"; view: Exclude<FileView, TextPage> }
   | { status: "text"; pages: TextPage[]; loadingMore: boolean };
 
-/** A failed file request: the server's short label, and more about it where the server has more. */
-class FileFetchError extends Error {
-  readonly detail: string | null;
-  constructor(message: string, detail: string | null) {
-    super(message);
-    this.detail = detail;
-  }
-}
-
 async function fetchView(path: string, offset: number, signal?: AbortSignal, lookup?: FileLookup): Promise<FileView> {
-  const res = await fetch(fileApiUrl(path, offset, lookup), { signal });
-  const body = (await res.json().catch(() => null)) as (FileView & { error?: string; detail?: string }) | null;
-  if (!res.ok || !body) throw new FileFetchError(body?.error ?? `HTTP ${res.status}`, body?.detail ?? null);
-  return body;
-}
-
-function failureOf(err: unknown): { error: string; detail: string | null } {
-  if (err instanceof FileFetchError) return { error: err.message, detail: err.detail };
-  return { error: "Failed to load", detail: err instanceof Error ? err.message : String(err) };
-}
-
-function lineCount(pages: readonly TextPage[]): number {
-  let n = 0;
-  for (const p of pages) for (let i = 0; i < p.text.length; i++) if (p.text.charCodeAt(i) === 10) n++;
-  return n;
+  return viewFromResponse(await fetch(fileApiUrl(path, offset, lookup), { signal }));
 }
 
 export { formatBytes };
-
-function dirnameOf(p: string): string {
-  const i = p.lastIndexOf("/");
-  return i <= 0 ? "/" : p.slice(0, i);
-}
-
-function basenameOf(p: string): string {
-  return p.slice(p.lastIndexOf("/") + 1) || p;
-}
 
 /**
  * One file or folder. Pages of a text file load until the target line is in view, then on

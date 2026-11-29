@@ -133,6 +133,18 @@ export const INLINE_CODE_FAMILY = "maru-inline-code";
  */
 export const TERMINAL_FAMILY = "maru-terminal";
 
+/**
+ * The family a Text draws in when the chosen font is the phone's own (System), or while a chosen
+ * font's file is not in yet. A Text must always name a family: React Native measures a text with
+ * Android's default typeface when its style names none, but draws it in an Android TextView, whose
+ * paint keeps the typeface of the phone's theme. A phone with its own font setting (Samsung's font
+ * style) draws that theme typeface wider than the measure, so a box as wide as its content (a
+ * bubble, a chip) wraps its last word onto a line it has no height for (user reports 2026-11-25 and
+ * 2026-11-28: "기록해놔" and "피드백 받아봐" missing from a bubble). A named family reaches both
+ * through the text's own style span, so the measure and the drawing use the same typeface.
+ */
+export const SYSTEM_FAMILY = "sans-serif";
+
 /** The conversation text size the app's sizes are drawn at (the web's default, 15pt) and its chat code size (13pt). */
 export const CHAT_BASE_PT = DEFAULT_DISPLAY_PREFS.chatText;
 export const CODE_BASE_PT = DEFAULT_DISPLAY_PREFS.chatCodeText ?? CHAT_BASE_PT;
@@ -182,8 +194,9 @@ const round = (n: number) => Math.round(n * 100) / 100;
 /**
  * The style a Text draws with: the size and line height scaled by the UI scale and its scope's
  * factor (a nested Text with no size inherits its parent's, already scaled), and the face of the
- * chosen font for its weight in place of fontFamily and fontWeight. Without a setting that changes
- * it, the style comes back as it is.
+ * chosen font for its weight in place of fontFamily and fontWeight. A top-level style with no
+ * family and no loaded face takes SYSTEM_FAMILY with its own weight (a nested one inherits its
+ * parent's family). A style that names its own family, at the defaults, comes back as it is.
  */
 export function resolveTextStyle(style: Flat | undefined, o: { nested: boolean; scope: TextScope }, env: TextEnv): Flat | undefined {
   const s = style ?? {};
@@ -194,7 +207,9 @@ export function resolveTextStyle(style: Flat | undefined, o: { nested: boolean; 
   const weight = weightNumber(s.fontWeight);
   // undefined: the style's own family stays. null: the phone's font stands in.
   const face = code ? env.codeFamily(weight) : s.fontFamily === undefined ? env.sansFamily(o.scope, weight) : undefined;
-  if (k === 1 && !code && !face) return style;
+  // A nested Text keeps its parent's family, which a top-level Text always names.
+  const system = !code && !o.nested && s.fontFamily === undefined && !face;
+  if (k === 1 && !code && !face && !system) return style;
   const out: Flat = { ...s };
   if (k !== 1) {
     if (typeof s.fontSize === "number") out.fontSize = round(s.fontSize * k);
@@ -202,6 +217,7 @@ export function resolveTextStyle(style: Flat | undefined, o: { nested: boolean; 
     if (typeof s.lineHeight === "number") out.lineHeight = round(s.lineHeight * k);
   }
   if (code) out.fontFamily = face ?? "monospace";
+  if (system) out.fontFamily = SYSTEM_FAMILY;
   if (face) {
     out.fontFamily = face;
     delete out.fontWeight;

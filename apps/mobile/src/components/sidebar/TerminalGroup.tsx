@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text } from "../ui/Text.tsx";
 import { ChevronDownIcon, MoreHorizontalIcon, PlusIcon, SquareTerminalIcon, TerminalIcon, XIcon } from "lucide-react-native";
+import { FadedIcon } from "../ui/FadedIcon.tsx";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ShellInfo } from "@maru/shared";
 import { shellLabels } from "../../../../web/src/lib/shellTabs.ts";
@@ -16,6 +17,7 @@ import { type } from "../../typography.ts";
 import { Press } from "../Press.tsx";
 import { ui } from "../ui/metrics.ts";
 import { useChrome } from "../ui/useChrome.ts";
+import { RING, buttonSurface, rowSurface } from "./rowStyle.tsx";
 import { useSidebarColors } from "./useSidebarColors.ts";
 
 /** The list scrolls inside the group past this height (the web's max-h-48), so the session list below keeps its room. */
@@ -47,7 +49,7 @@ export function TerminalGroup(props: TerminalGroupProps) {
   const menuShell = menu ? shells.find((s) => s.id === menu) : undefined;
   return (
     <View style={styles.group}>
-      <View style={[styles.head, props.screenOpen ? { backgroundColor: sc.rowActive } : null, props.screenOpen && sc.rowActiveRing ? { borderWidth: 1, borderColor: sc.rowActiveRing } : null]}>
+      <View style={[styles.head, buttonSurface(sc, props.screenOpen)]}>
         <Press
           onPress={props.onToggleScreen}
           accessibilityRole="button"
@@ -55,14 +57,14 @@ export function TerminalGroup(props: TerminalGroupProps) {
           accessibilityLabel="Terminal"
           style={styles.headMain}
         >
-          <SquareTerminalIcon size={16} color={p.muted} />
-          <Text style={[type.sidebar, styles.headLabel, { color: p.text }]} numberOfLines={1}>
+          <SquareTerminalIcon size={16} color={props.screenOpen ? p.text : sc.icon} />
+          <Text style={[type.sidebar, styles.headLabel, { color: props.screenOpen ? p.text : sc.menuText, fontWeight: "500" }]} numberOfLines={1}>
             Terminal
           </Text>
         </Press>
-        {props.folded && shells.length > 0 ? <Text style={[type.small, styles.count, { color: p.muted }]}>{shells.length}</Text> : null}
+        {props.folded && shells.length > 0 ? <Text style={[ui.xs, styles.count, { color: p.muted }]}>{shells.length}</Text> : null}
         <Press onPress={props.onNewShell} hitSlop={6} accessibilityRole="button" accessibilityLabel="New shell" style={styles.iconButton}>
-          <PlusIcon size={18} color={p.muted} />
+          <PlusIcon size={16} color={p.muted} />
         </Press>
         <Press
           onPress={props.onToggleFold}
@@ -81,7 +83,7 @@ export function TerminalGroup(props: TerminalGroupProps) {
             const label = labels.get(s.id) ?? s.command;
             const selected = props.screenOpen && props.shown === s.id;
             return (
-              <View key={s.id} style={[styles.row, selected ? { backgroundColor: sc.rowActive } : null, selected && sc.rowActiveRing ? { borderWidth: 1, borderColor: sc.rowActiveRing } : null]}>
+              <View key={s.id} style={[styles.row, rowSurface(sc, selected)]}>
                 <Press
                   onPress={() => props.onSelect(s.id)}
                   accessibilityRole="button"
@@ -142,8 +144,8 @@ function ShellMenuSheet(props: { shell: ShellInfo | null; label: string; onClose
             android_ripple={{ color: c.accent, foreground: true }}
             style={styles.item}
           >
-            <XIcon size={18} color={c.errorForeground} style={{ opacity: 0.8 }} />
-            <Text style={[ui.base, { color: c.errorForeground, flex: 1 }]}>End shell</Text>
+            <FadedIcon opacity={0.8}><XIcon size={18} color={p.muted} /></FadedIcon>
+            <Text style={[ui.base, { color: p.text, flex: 1 }]}>End shell</Text>
           </Press>
         </View>
       </View>
@@ -153,16 +155,17 @@ function ShellMenuSheet(props: { shell: ShellInfo | null; label: string; onClose
 
 const styles = StyleSheet.create({
   group: { marginTop: 4 },
-  // h-8, gap-2.5, the row content inset of 10 (a view row of the web's views menu).
-  head: { flexDirection: "row", alignItems: "center", minHeight: 32, borderRadius: 8, paddingRight: 4 },
-  headMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 32, paddingLeft: 10 },
-  headLabel: { flex: 1, minWidth: 0, fontWeight: "500", opacity: 0.9 },
+  // h-8, gap-2.5, the row content inset of 10 (a view row of the web's views menu, a SidebarMenuButton);
+  // the ring's width comes off the paddings (rowStyle.tsx).
+  head: { flexDirection: "row", alignItems: "center", minHeight: 32, borderRadius: 8, paddingRight: 4 - RING },
+  headMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 32 - 2 * RING, paddingLeft: 10 - RING },
+  headLabel: { flex: 1, minWidth: 0 },
   count: { fontVariant: ["tabular-nums"], paddingHorizontal: 4 },
   iconButton: { width: 28, height: 28, borderRadius: 6, alignItems: "center", justifyContent: "center" },
   folded: { transform: [{ rotate: "-90deg" }] },
   // The shell rows are a session row's shape (h-8, ps-9 so the mark starts in the head label's column).
-  row: { flexDirection: "row", alignItems: "center", minHeight: 32, borderRadius: 6, paddingRight: 4, marginTop: 1 },
-  rowMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 32, paddingLeft: 36 },
+  row: { flexDirection: "row", alignItems: "center", minHeight: 32, borderRadius: 6, paddingRight: 4 - RING, marginTop: 1 },
+  rowMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 32 - 2 * RING, paddingLeft: 36 - RING },
   rowLabel: { flex: 1, minWidth: 0, fontWeight: "500" },
   sheetWrap: { flex: 1, justifyContent: "flex-end" },
   sheet: { borderTopWidth: 1, padding: 4 },

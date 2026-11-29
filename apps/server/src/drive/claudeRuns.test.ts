@@ -10,7 +10,7 @@ import { ChosenStore } from "../state/chosen.ts";
 import { SessionChoiceStore } from "../state/sessionChoices.ts";
 import type { AdoptedRun, ClaudeDriver, DriverEvents, PendingQuestion, RunHandle, RunState, StartOpts } from "../claude/driver.ts";
 import { HostRequestError } from "../host/client.ts";
-import { ClaudeRuns, decideSendNow, sendNowNotice } from "./claudeRuns.ts";
+import { ClaudeRuns, decideSendNow } from "./claudeRuns.ts";
 import { lastModelOf } from "./transcriptFacts.ts";
 
 const SID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -1197,15 +1197,6 @@ test("sendNow: a take-out that fails for another reason is thrown when nothing w
   const res = await y.r.runs.sendNow(KEY, waiting("m1", "m2"), y.hooks);
   assert.deepEqual([res.outcome, res.sent], ["sent", 1]);
   assert.deepEqual(y.sends.map((s) => s.text), ["text m2"]);
-});
-
-test("sendNowNotice words what happened", () => {
-  const base = { moved: 0, messages: 1, sent: 0, kept: 0, lost: 0, unsupported: false };
-  assert.equal(sendNowNotice({ ...base, sent: 1 }), "Sent 1 queued message now");
-  assert.equal(sendNowNotice({ ...base, moved: 1, sent: 3 }), "Sent 1 foreground task to background, sent 3 queued messages now");
-  assert.equal(sendNowNotice({ ...base, moved: 1, kept: 1 }), "Sent 1 foreground task to background, the queued messages go in next");
-  assert.equal(sendNowNotice({ ...base, kept: 1 }), "The model already has the queued messages or they could not be taken out, nothing to send now");
-  assert.equal(sendNowNotice(base), "Nothing to send now");
 });
 
 test("session.foreground names the calls the CLI holds in the foreground, on change, for a new client and at the end", async () => {

@@ -1,18 +1,18 @@
 // The Appearance rows' controls that are not a select (the web's settings/choiceControls.tsx and
 // numberControls.tsx at phone size): colors as circles in a radio group, a whole number typed on
 // the number keypad or stepped with minus and plus, and a size that can follow the conversation's.
-// Every touch target is 44dp.
+// Every touch target is 48dp.
 import { useEffect, useState } from "react";
 import { StyleSheet, Switch, View } from "react-native";
 import { MinusIcon, PlusIcon } from "lucide-react-native";
 import type { IntRange } from "../../../../web/src/lib/settingControl.logic.ts";
 import { appliedNumber, steppedNumber, type Swatch } from "../../lib/settingsDisplay.logic.ts";
-import { scaleAlpha } from "../../lib/chromeColors.ts";
+import { readableOn, scaleAlpha } from "../../lib/chromeColors.ts";
 import { usePalette } from "../../theme.ts";
 import { Press } from "../Press.tsx";
 import { TextField } from "./Fields.tsx";
 import { Text } from "./Text.tsx";
-import { ui } from "./metrics.ts";
+import { TOUCH_TARGET, ui } from "./metrics.ts";
 import { useChrome } from "./useChrome.ts";
 
 /**
@@ -41,7 +41,7 @@ export function SwatchField(props: {
             accessibilityRole="radio"
             accessibilityLabel={s.label}
             accessibilityState={{ checked: on }}
-            android_ripple={{ color: p.border, borderless: true, radius: 22 }}
+            android_ripple={{ color: p.border, borderless: true, radius: 24 }}
             style={[styles.swatchRing, { borderColor: on ? p.accent : "transparent" }]}
           >
             <View
@@ -50,7 +50,7 @@ export function SwatchField(props: {
                 { backgroundColor: s.color ?? "transparent", borderColor: scaleAlpha(p.text, 0.25) },
               ]}
             >
-              {plus ? <PlusIcon size={18} color={s.color ? "#ffffff" : p.muted} /> : null}
+              {plus ? <PlusIcon size={18} color={s.color ? readableOn(s.color, p.bg) : p.muted} /> : null}
             </View>
           </Press>
         );
@@ -95,17 +95,17 @@ export function NumberField(props: {
         disabled={props.disabled || atEnd}
         accessibilityRole="button"
         accessibilityLabel={`${direction === 1 ? "Increase" : "Decrease"} ${props.label}`}
-        android_ripple={{ color: p.border, borderless: true, radius: 22 }}
+        android_ripple={{ color: p.border, borderless: true, radius: 24 }}
         style={styles.stepTouch}
       >
-        <View style={[styles.stepBox, { backgroundColor: c.outlineFill, borderColor: c.input, opacity: props.disabled || atEnd ? 0.4 : 1 }]}>
+        <View style={[styles.stepBox, { backgroundColor: c.outlineFill, borderColor: c.controlBorder, opacity: props.disabled || atEnd ? 0.4 : 1 }]}>
           {direction === 1 ? <PlusIcon size={16} color={p.text} /> : <MinusIcon size={16} color={p.text} />}
         </View>
       </Press>
     );
   };
   return (
-    <View style={[styles.number, props.disabled ? { opacity: 0.5 } : null]}>
+    <View style={[styles.number, props.disabled ? { opacity: 0.64 } : null]}>
       {stepper(-1)}
       <View style={{ width: 64 }}>
         <TextField
@@ -146,6 +146,7 @@ export function FollowableNumberField(props: {
   onChange: (value: number | null) => void;
 }) {
   const p = usePalette();
+  const c = useChrome();
   const follows = props.value === null;
   return (
     <View style={{ gap: 4 }}>
@@ -154,7 +155,7 @@ export function FollowableNumberField(props: {
           accessibilityLabel={`${props.label}: same as conversation`}
           value={follows}
           onValueChange={(on) => props.onChange(on ? null : props.conversationValue)}
-          trackColor={{ false: scaleAlpha(p.text, 0.2), true: p.accent }}
+          trackColor={{ false: c.controlBorder, true: p.accent }}
           thumbColor="#ffffff"
         />
         <Text style={[ui.sm, { color: p.muted, flexShrink: 1 }]}>Same as conversation</Text>
@@ -173,11 +174,11 @@ export function FollowableNumberField(props: {
 
 const styles = StyleSheet.create({
   swatches: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 },
-  // A 44 touch target: the ring (2) around a 30 circle with 3 between.
-  swatchRing: { width: 44, height: 44, borderRadius: 22, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  // A 48 touch target: the ring (2) around a 32 circle with 6 between.
+  swatchRing: { width: TOUCH_TARGET, height: TOUCH_TARGET, borderRadius: TOUCH_TARGET / 2, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   swatchDot: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   number: { flexDirection: "row", alignItems: "center", gap: 2 },
-  stepTouch: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  stepTouch: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: "center", justifyContent: "center" },
   stepBox: { width: 32, height: 32, borderRadius: 8, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  followRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
+  followRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: TOUCH_TARGET },
 });

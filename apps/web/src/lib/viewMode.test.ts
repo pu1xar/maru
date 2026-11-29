@@ -53,10 +53,6 @@ test("stored terminal settings keep only offered values", () => {
   assert.equal(normalizeTerminalPrefs({ fontSize: 23 }).fontSize, DEFAULT_TERMINAL_PREFS.fontSize);
 });
 
-test("the default font starts with the installed Bon Google Sans Code and falls back to the web copy", () => {
-  assert.match(terminalFontStack("bon"), /^"Bon Google Sans Code", "Maru Bon Google Sans Code"/);
-});
-
 test("the terminal cell follows iTerm2's formula for the profile (101% rows): 9 x 20 at 15px", () => {
   // Expected rows from a Swift copy of iTerm2's code over CoreText metrics of the installed font.
   const rows = Object.fromEntries([11, 12, 13, 14, 15, 16, 17, 18, 20].map((n) => [n, terminalCell("bon", n).height]));

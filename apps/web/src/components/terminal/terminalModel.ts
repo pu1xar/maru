@@ -11,7 +11,7 @@ import type {
 } from "@maru/shared";
 
 import { commandDisplayText, commandProgramName } from "../../client-runtime/work-log/commandLabel.ts";
-import { contextWindowOf, footerModel } from "../../lib/modelLabel.ts";
+import { CLAUDE_FAMILIES, contextWindowOf, footerModel } from "../../lib/modelLabel.ts";
 import { shortPath } from "../../model.ts";
 import { sentMessageAttachments, type SentAttachment } from "../../lib/composerAttachments.logic.ts";
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic.ts";
@@ -548,10 +548,10 @@ function durationSeconds(item: OrchestrationV2TurnItem): number | null {
  */
 export function modelLabel(model: string | null | undefined): string | null {
   if (!model) return null;
-  const m = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?/.exec(model);
+  const m = new RegExp(`^claude-(${CLAUDE_FAMILIES})-(\\d+)(?:-(\\d+))?`).exec(model);
   // The CLI writes a `[1m]` model as "Opus 4.6 (1M context)" (its model catalog's display rule).
   if (m) return `${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] && m[3].length <= 2 ? `.${m[3]}` : ""}${/\[1m\]$/i.test(model) ? " (1M context)" : ""}`;
-  if (/^(opus|sonnet|haiku|fable)$/.test(model)) return model.charAt(0).toUpperCase() + model.slice(1);
+  if (new RegExp(`^(${CLAUDE_FAMILIES})$`).test(model)) return model.charAt(0).toUpperCase() + model.slice(1);
   return model;
 }
 

@@ -46,3 +46,9 @@ test("shortModelLabel keeps other ids and skips none", () => {
   assert.equal(shortModelLabel(null), null);
   assert.equal(shortModelLabel(""), null);
 });
+
+test("Mythos ids read like the other families", () => {
+  assert.equal(shortModelLabel("claude-mythos-5-2"), "mythos 5.2");
+  assert.equal(composerModelLabel("claude-mythos-5-1"), "Mythos 5.1");
+  assert.equal(composerModelLabel("claude-mythos-5"), "Mythos 5");
+});

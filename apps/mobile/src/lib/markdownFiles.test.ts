@@ -1,14 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Lexer } from "marked";
-import { inlineImages, messageFiles } from "./markdownFiles.ts";
+import { codeFileTarget, documentImages, inlineImages, linkFileTarget, messageFiles } from "./markdownFiles.ts";
 
 const cwd = "/Users/me/repo";
 const OUTSIDE = "/private/tmp/claude-501/-Users-me-work-a/3296a420/scratchpad/d-S7.png";
 
 test("an inline code span that is a file under the folder becomes a chip with the file's name", () => {
   const files = messageFiles("see `src/a.ts` and `npm run build`", cwd);
-  assert.deepEqual(files.forCode("src/a.ts"), { label: "a.ts", folder: false, path: "/Users/me/repo/src/a.ts", image: null });
+  assert.deepEqual(files.forCode("src/a.ts"), { label: "a.ts", folder: false, path: "/Users/me/repo/src/a.ts", image: null, target: { path: "/Users/me/repo/src/a.ts", lookup: { lookup: "src/a.ts", root: cwd } } });
   assert.equal(files.forCode("npm run build"), null);
 });
 
@@ -23,7 +23,7 @@ test("two files that share a name show their folders, and a line shows after the
 
 test("a link to a file is a chip and its words that are the file's own label fold into it; other links are not", () => {
   const files = messageFiles("[a.ts](/Users/me/repo/src/a.ts) [site](https://example.com)", cwd);
-  assert.deepEqual(files.forLink("/Users/me/repo/src/a.ts"), { label: "a.ts", folder: false, path: "/Users/me/repo/src/a.ts", image: null });
+  assert.deepEqual(files.forLink("/Users/me/repo/src/a.ts"), { label: "a.ts", folder: false, path: "/Users/me/repo/src/a.ts", image: null, target: { path: "/Users/me/repo/src/a.ts" } });
   assert.equal(files.forLink("https://example.com"), null);
 });
 
@@ -81,6 +81,7 @@ test("an inline code span that is one path with spaces, Korean and commas is a c
     folder: false,
     path: `/Users/me/projects/notes/summaries/${name}`,
     image: null,
+    target: { path: `/Users/me/projects/notes/summaries/${name}`, lookup: { lookup: path, root: cwd } },
   });
   assert.equal(files.forCode("cat ~/a b.md"), null);
   assert.equal(files.forCode("~/a b.md | wc -l"), null);
@@ -88,7 +89,7 @@ test("an inline code span that is one path with spaces, Korean and commas is a c
 
 test("an authored image previews a relative bitmap under the folder, and a bare relative file link does not", () => {
   const files = messageFiles("![shot](docs/a.png) ![v](v.svg) ![r](https://example.com/r.png) [a.png](docs/a.png)", cwd);
-  assert.deepEqual(files.forImage("docs/a.png"), { label: "a.png", folder: false, path: "/Users/me/repo/docs/a.png", image: "/Users/me/repo/docs/a.png" });
+  assert.deepEqual(files.forImage("docs/a.png"), { label: "a.png", folder: false, path: "/Users/me/repo/docs/a.png", image: "/Users/me/repo/docs/a.png", target: { path: "/Users/me/repo/docs/a.png", lookup: { lookup: "docs/a.png", root: cwd } } });
   assert.equal(files.forImage("v.svg")?.image, null, "svg is a chip only on the phone");
   assert.equal(files.forImage("https://example.com/r.png"), null);
   assert.equal(files.forLink("docs/a.png")?.image, null);
@@ -103,4 +104,41 @@ test("inlineImages lists the picture of an image token, also inside a link", () 
     inlineImages(paragraph.tokens, files).map((i) => i.path),
     ["/Users/me/repo/docs/a.png", "/Users/me/repo/docs/b.png"],
   );
+});
+
+test("the terminal's code spans and links open the same targets the chips do, and a span that is no file opens nothing", () => {
+  assert.deepEqual(codeFileTarget("src/a.ts:12", cwd), { path: "/Users/me/repo/src/a.ts", line: 12, lookup: { lookup: "src/a.ts", root: cwd } });
+  assert.deepEqual(linkFileTarget("/Users/me/repo/src/b.ts#L3-L9", cwd), { path: "/Users/me/repo/src/b.ts", line: 3, endLine: 9 });
+  assert.deepEqual(linkFileTarget("file:///Users/me/repo/docs/", cwd), { path: "/Users/me/repo/docs" });
+  assert.equal(codeFileTarget("npm run build", cwd), null);
+  assert.equal(linkFileTarget("https://example.com/a.ts", cwd), null);
+  assert.equal(codeFileTarget("src/a.ts", undefined)?.lookup, undefined, "no folder, nothing to look in");
+});
+
+test("a document draws the pictures of its image tokens itself: documentImages lists them, inlineImages leaves them out", () => {
+  const dir = "/Users/me/repo/docs";
+  const text = "![shot](img/a.png) and `/tmp/b.png` and [![c](../c%20d.png)](https://example.com) ![r](https://example.com/r.png) ![v](v.svg)";
+  const files = messageFiles(text, dir);
+  const paragraph = Lexer.lex(text, { gfm: true })[0] as { tokens: Parameters<typeof inlineImages>[0] };
+  const docs = documentImages(paragraph.tokens, files);
+  assert.deepEqual(docs.map((d) => [d.path, d.name, d.alt]), [
+    ["/Users/me/repo/docs/img/a.png", "a.png", "shot"],
+    ["/Users/me/repo/c d.png", "c d.png", "c"],
+  ]);
+  assert.equal(docs[0]!.chip.label, "a.png", "the chip stands in when the picture cannot be read");
+  assert.deepEqual(
+    inlineImages(paragraph.tokens, files, () => false, false).map((i) => i.path),
+    ["/tmp/b.png"],
+    "a path in code still gets its chip preview",
+  );
+});
+
+test("a chip's target is what the web's file link opens: the path, the line range, a folder without its slash, the lookup of a relative link", () => {
+  const files = messageFiles("`src/a.ts:12` [r](/Users/me/repo/src/b.ts#L3-L9) `/Users/me/repo/docs/` `~/n.md` [x](lib/c.ts)", cwd);
+  assert.deepEqual(files.forCode("src/a.ts:12")?.target, { path: "/Users/me/repo/src/a.ts", line: 12, lookup: { lookup: "src/a.ts", root: cwd } });
+  assert.deepEqual(files.forLink("/Users/me/repo/src/b.ts#L3-L9")?.target, { path: "/Users/me/repo/src/b.ts", line: 3, endLine: 9 });
+  assert.deepEqual(files.forCode("/Users/me/repo/docs/")?.target, { path: "/Users/me/repo/docs" });
+  assert.equal(files.forCode("/Users/me/repo/docs/")?.folder, true);
+  assert.deepEqual(files.forCode("~/n.md")?.target, { path: "/Users/me/n.md", lookup: { lookup: "~/n.md", root: cwd } });
+  assert.deepEqual(files.forLink("lib/c.ts")?.target, { path: "/Users/me/repo/lib/c.ts", lookup: { lookup: "lib/c.ts", root: cwd } });
 });

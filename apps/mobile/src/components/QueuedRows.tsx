@@ -5,13 +5,14 @@
 // 6n; a failed message leaves the list this way), and Send now as the curved arrow for a message the CLI holds (as the web's, DESIGN.md 4.4).
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { Text } from "./ui/Text.tsx";
-import { FileIcon, ImageOffIcon, Undo2Icon, XIcon } from "lucide-react-native";
+import { Undo2Icon, XIcon } from "lucide-react-native";
 import { withAlpha, type PendingSend } from "@maru/shared";
-import { queuedStateLabel } from "../../../web/src/lib/queuedMessages.logic.ts";
+import { queuedAttachments, queuedStateLabel } from "../../../web/src/lib/queuedMessages.logic.ts";
 import { scaleAlpha } from "../lib/composerColors.ts";
 import { addToast } from "../lib/toast.ts";
 import { usePalette } from "../theme.ts";
 import { type } from "../typography.ts";
+import { AttachmentRows } from "./FileImage.tsx";
 import { Press } from "./Press.tsx";
 
 /** The conversation lane's side padding (the sent bubbles' column, components/timeline/TimelineRowView.tsx). */
@@ -22,8 +23,8 @@ const BUBBLE_TEXT = { fontSize: type.body.fontSize, lineHeight: 21 } as const;
 export function QueuedRows(props: {
   sends: readonly PendingSend[];
   busy: ReadonlySet<string>;
-  /** Send now for the waiting messages; null where the session cannot (web canSendNow). */
-  sendNow: { busy: boolean; onSend: () => void } | null;
+  /** Send now for the waiting messages; null where the session cannot (web canSendNow). `disabled` while the server is away. */
+  sendNow: { busy: boolean; disabled?: boolean; onSend: () => void } | null;
   onRecall: (id: string) => void;
 }) {
   const p = usePalette();
@@ -41,19 +42,21 @@ export function QueuedRows(props: {
                 {props.sendNow && s.state === "queued" ? (
                   <Press
                     onPress={props.sendNow.onSend}
-                    disabled={props.sendNow.busy}
+                    disabled={props.sendNow.busy || props.sendNow.disabled === true}
                     hitSlop={8}
                     accessibilityLabel="Send now"
-                    style={[styles.iconButton, props.sendNow.busy ? styles.dim : null]}
+                    style={[styles.iconButton, props.sendNow.busy || props.sendNow.disabled === true ? styles.dim : null]}
                   >
                     {props.sendNow.busy ? <ActivityIndicator size="small" color={p.muted} style={styles.spinnerIcon} /> : <Undo2Icon size={16} color={p.muted} />}
                   </Press>
                 ) : null}
+                {/* Not `disabled`: a disabled Pressable drops the long press that says why (the web's tooltip). */}
                 <Press
-                  onPress={() => props.onRecall(s.id)}
-                  disabled={!s.recall.enabled || busy}
+                  onPress={s.recall.enabled && !busy ? () => props.onRecall(s.id) : undefined}
+                  onLongPress={!s.recall.enabled && s.recall.reason ? () => addToast({ type: "info", title: s.recall.reason! }) : undefined}
                   hitSlop={6}
                   accessibilityLabel="Move back to input"
+                  accessibilityState={{ disabled: !s.recall.enabled || busy }}
                   style={[styles.iconButton, !s.recall.enabled || busy ? styles.dim : null]}
                 >
                   {busy ? <ActivityIndicator size="small" color={p.muted} style={styles.spinnerIcon} /> : <XIcon size={16} color={p.muted} />}
@@ -61,11 +64,18 @@ export function QueuedRows(props: {
               </View>
             )}
             {/* Dashed and faded: a message the model has not read yet. A failed one turns red at full strength.
-                A tap takes it back into the input (user request 2026-11-18), as the X does; a long press on a failed one says why. */}
+                A tap takes it back into the input (user request 2026-11-18), as the X does; a long press says why (a failed one's error, or the
+                reason it cannot go back), as the web's tooltips do. */}
             <Press
               onPress={s.state !== "taken" && s.recall.enabled && !busy ? () => props.onRecall(s.id) : undefined}
-              onLongPress={failed ? () => addToast({ type: "error", title: queuedStateLabel(s), description: s.error }) : undefined}
-              disabled={s.state === "taken" || (!s.recall.enabled && !failed) || busy}
+              onLongPress={
+                failed
+                  ? () => addToast({ type: "error", title: queuedStateLabel(s), description: s.error })
+                  : s.state !== "taken" && !s.recall.enabled && s.recall.reason
+                    ? () => addToast({ type: "info", title: s.recall.reason! })
+                    : undefined
+              }
+              disabled={s.state === "taken" || busy}
               accessibilityLabel={failed ? `${queuedStateLabel(s)}${s.error ? `: ${s.error}` : ""}` : "Queued message"}
               accessibilityHint={s.recall.enabled ? "Moves the message back to the input" : undefined}
               style={[
@@ -77,14 +87,10 @@ export function QueuedRows(props: {
                 },
               ]}
             >
+              {/* Pictures as tiles and files as rows, as on the sent bubble (web MessageAttachments); a tap on a picture enlarges it. */}
               {s.attachments.length > 0 ? (
-                <View style={[styles.files, s.text.trim() === "" ? null : { marginBottom: 8 }]}>
-                  {s.attachments.map((a) => (
-                    <View key={a.id} style={styles.file}>
-                      {a.kind === "image" ? <ImageOffIcon size={16} color={p.muted} /> : <FileIcon size={16} color={p.muted} />}
-                      <Text style={[BUBBLE_TEXT, { color: p.text, flex: 1 }]} numberOfLines={1}>{a.name}</Text>
-                    </View>
-                  ))}
+                <View style={s.text.trim() === "" ? null : { marginBottom: 8 }}>
+                  <AttachmentRows attachments={queuedAttachments(s.attachments)} standalone={s.text.trim() === ""} />
                 </View>
               ) : null}
               {s.text ? <Text style={[BUBBLE_TEXT, { color: p.text }]}>{s.text}</Text> : null}
@@ -102,8 +108,6 @@ const styles = StyleSheet.create({
   // web: li flex items-center justify-end gap-1 (the icons left of the bubble)
   row: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingHorizontal: LANE, gap: 4 },
   bubble: { maxWidth: "80%", flexShrink: 1, borderRadius: 16, borderWidth: 1, borderStyle: "dashed", padding: 12 },
-  files: { gap: 4 },
-  file: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
   // web: flex shrink-0 items-center gap-0.5
   meta: { flexDirection: "row", alignItems: "center", gap: 2 },
   spinnerIcon: { width: 16, height: 16, transform: [{ scale: 0.8 }] },

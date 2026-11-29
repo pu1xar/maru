@@ -114,6 +114,7 @@ if (location.protocol === "maru-app:") {
     getKeepOnTop: () => ipcRenderer.invoke("maru:keep-on-top"),
     setKeepOnTop: (on: boolean) => ipcRenderer.invoke("maru:set-keep-on-top", on === true),
     copyText: (text: string) => ipcRenderer.invoke("maru:copy-text", String(text)),
+    openInBrowser: (path: string) => ipcRenderer.invoke("maru:open-in-browser", String(path)),
     onCopyUiName: (listener: () => void) => subscribe<unknown>("maru:copy-ui-name", () => listener()),
     onKeepOnTop: (listener: (on: boolean) => void) => subscribe<unknown>("maru:keep-on-top", (v) => listener(v === true)),
   };

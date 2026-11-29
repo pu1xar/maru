@@ -81,7 +81,7 @@ export class CodexThreads implements ThreadProvider {
   }
 
   async subscribe(threadId: string, listener: ThreadListener, opts: ThreadSubscribeOptions = {}): Promise<() => void> {
-    const { pageSize = DEFAULT_TURN_PAGE, rows, have } = opts;
+    const { pageSize = DEFAULT_TURN_PAGE, rows, have, deltas } = opts;
     for (;;) {
       const t = await this.get(threadId, pageSize);
       const off = () => {
@@ -100,7 +100,7 @@ export class CodexThreads implements ThreadProvider {
         const resume = have ? resumeRows(t.view.visibleRows(), have) : null;
         if (await this.ensureRows(threadId, t, Math.max(rows, resume ?? 0))) t.listeners.publish(() => this.snapshotOf(threadId, t), t.view.hasMoreBefore);
         if (this.open.get(threadId) !== t) return;
-        t.listeners.add(listener, this.snapshotOf(threadId, t), t.view.hasMoreBefore, rows, resume === null ? undefined : have);
+        t.listeners.add(listener, this.snapshotOf(threadId, t), t.view.hasMoreBefore, rows, resume === null ? undefined : have, deltas);
         added = true;
       });
       // The last subscriber left while this one waited: the thread closed, open it again.

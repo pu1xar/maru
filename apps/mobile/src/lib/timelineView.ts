@@ -5,8 +5,11 @@
 import type { OrchestrationV2TurnItemStatus } from "@maru/shared";
 import type { ChatMessage } from "../../../web/src/types.ts";
 import { withAlpha } from "../components/markdownModel.ts";
+import { parseColor } from "./timelineTones.ts";
 import { formatElapsedSeconds } from "../../../web/src/components/chat/agentElapsed.logic.ts";
-import { parseUnifiedDiff, type DiffLineType } from "../../../web/src/components/chat/diffView.logic.ts";
+import { diffHunkLanguages, highlightDiffRows, parseUnifiedDiff, type DiffLineType } from "../../../web/src/components/chat/diffView.logic.ts";
+import type { SyntaxLanguage } from "../../../web/src/lib/syntaxLanguages.ts";
+import type { SyntaxToken } from "../../../web/src/lib/syntaxTokens.ts";
 import { subagentGroupTiming } from "../../../web/src/components/chat/TimelineV2EventRow.logic.ts";
 import { userMessageFenceText } from "../../../web/src/components/chat/userMessageFences.ts";
 import { formatWorkspaceRelativePath } from "../../../web/src/filePathDisplay.ts";
@@ -25,6 +28,18 @@ export function workLogGap(row: { continuesWorkLog?: boolean | undefined; layout
 /** The opacity of a nested work row's line until it is opened (index.css --work-group-entry-opacity). */
 export function groupEntryOpacity(scheme: "light" | "dark" | null | undefined): number {
   return scheme === "light" ? 0.85 : 0.75;
+}
+
+/** A tool icon's opacity (web ToolActivityIconView muted: opacity-70). */
+export const TOOL_ICON_OPACITY = 0.7;
+
+/** A tool icon's color in the light theme: the web's `light:brightness-60`, each channel at 60% (alpha kept). */
+export function toolIconTint(color: string, light: boolean): string {
+  if (!light) return color;
+  const c = parseColor(color);
+  if (!c) return color;
+  const ch = (v: number) => Math.round(v * 0.6);
+  return c[3] >= 1 ? `rgb(${ch(c[0])}, ${ch(c[1])}, ${ch(c[2])})` : `rgba(${ch(c[0])}, ${ch(c[1])}, ${ch(c[2])}, ${c[3]})`;
 }
 
 /** A nested row's indent in an open tool group (web ps-7, 1.75rem). */
@@ -172,20 +187,35 @@ export function sendMovedList(seen: number | undefined, now: number | undefined)
 // ---- detail blocks
 
 export type DiffDisplayRow =
-  | { kind: "line"; type: DiffLineType; oldNumber: number | null; newNumber: number | null; text: string }
+  | { kind: "line"; type: DiffLineType; oldNumber: number | null; newNumber: number | null; text: string; tokens?: ReadonlyArray<SyntaxToken> }
   | { kind: "note"; text: string };
 
-/** A unified diff as the rows the app draws: numbered +/- lines and plain notes (web DiffView). */
-export function diffDisplayRows(diff: string): { rows: DiffDisplayRow[]; numberDigits: number } {
+/**
+ * A unified diff as the rows the app draws: numbered +/- lines and plain notes (web DiffView). With
+ * `highlight`, a line carries the tokens of its hunk's language (the hunk's file, else `path`), cut
+ * per hunk side so a construct that spans lines keeps its color (web highlightDiffRows).
+ */
+export function diffDisplayRows(
+  diff: string,
+  highlight?: { path: string | null | undefined; run: (code: string, language: SyntaxLanguage) => ReadonlyArray<SyntaxToken> | null },
+): { rows: DiffDisplayRow[]; numberDigits: number } {
   const parsed = parseUnifiedDiff(diff);
+  const tokensByRow = highlight ? highlightDiffRows(parsed, diffHunkLanguages(parsed, highlight.path), highlight.run) : null;
   const rows: DiffDisplayRow[] = [];
-  for (const row of parsed.rows) {
-    if (row.kind === "line") rows.push({ kind: "line", type: row.type, oldNumber: row.oldNumber, newNumber: row.newNumber, text: row.text });
-    else if (row.kind === "file") {
+  parsed.rows.forEach((row, index) => {
+    if (row.kind === "line") {
+      const tokens = tokensByRow?.get(index);
+      rows.push({ kind: "line", type: row.type, oldNumber: row.oldNumber, newNumber: row.newNumber, text: row.text, ...(tokens ? { tokens } : {}) });
+    } else if (row.kind === "file") {
       if (parsed.fileCount > 1) rows.push({ kind: "note", text: formatWorkspaceRelativePath(row.path, undefined) });
     } else rows.push({ kind: "note", text: row.text });
-  }
+  });
   return { rows, numberDigits: Math.max(2, String(parsed.maxLineNumber).length) };
+}
+
+/** Whether any hunk of the diff has a grammar (its file's, else `path`'s): when none does, the highlighter need not load. */
+export function diffHasLanguage(diff: string, path: string | null | undefined): boolean {
+  return diffHunkLanguages(parseUnifiedDiff(diff), path).some((language) => language !== null);
 }
 
 /** The wash behind a diff line: added in the success color, removed in the error color, 10%. */

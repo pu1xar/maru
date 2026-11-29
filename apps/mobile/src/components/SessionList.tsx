@@ -2,19 +2,20 @@
 // connection, counts), the search row with its filter, the folders (Pinned, the Groups, Unsorted, Archive,
 // each folded for every client) with their one-line session rows, and the foot (update pill, usage,
 // settings). The folders and their order are the web's own pure `groupByProject`.
-// A long press on a Group's header offers Move up and Move down (DESIGN.md 6w).
+// A long press on a Group's header opens the Group menu and one on a session row the session menu, and
+// the Add button the Add menu (sidebar/useSidebarMenus.tsx, DESIGN.md 6za).
 // The views menu has the Terminal group only (Dashboard and Split view have no screen on the phone,
-// DESIGN.md 6s); the Group and session menus have no server route on the phone, so they are left out.
+// DESIGN.md 6s).
 import { useMemo, useState } from "react";
-import { Alert, SectionList, StyleSheet, View } from "react-native";
+import { SectionList, StyleSheet, View } from "react-native";
 import { Text } from "./ui/Text.tsx";
-import type { Project, SearchHit, SessionSummary, UsageSnapshot } from "@maru/shared";
+import type { Project, SearchHit, SessionHostStatus, SessionSummary, UsageSnapshot } from "@maru/shared";
 import { groupByProject, isFilterActive, type ProviderFilter } from "../../../web/src/model.ts";
 import type { Pairing } from "../lib/api.ts";
 import type { ConnectionState } from "../lib/connection.ts";
-import { activityCounts, groupMoves, headerBadges, listEmptyText, listIsEmpty, sidebarSections, usageRows, type SidebarSection } from "../lib/sidebarModel.ts";
+import { activityCounts, headerBadges, listEmptyText, listIsEmpty, sidebarSections, usageRows, type SidebarSection } from "../lib/sidebarModel.ts";
 import { usePalette } from "../theme.ts";
-import { type } from "../typography.ts";
+import { ui } from "./ui/metrics.ts";
 import { ConversationSearch, warmConversationSearch } from "./ConversationSearch.tsx";
 import { Press } from "./Press.tsx";
 import { FolderHeader } from "./sidebar/FolderHeader.tsx";
@@ -23,6 +24,7 @@ import { SessionRow } from "./sidebar/SessionRow.tsx";
 import { SidebarFooter } from "./sidebar/SidebarFooter.tsx";
 import { SidebarHeader } from "./sidebar/SidebarHeader.tsx";
 import { TerminalGroup, type TerminalGroupProps } from "./sidebar/TerminalGroup.tsx";
+import { useSidebarMenus } from "./sidebar/useSidebarMenus.tsx";
 
 export function SessionList(props: {
   sessions: ReadonlyMap<string, SessionSummary>;
@@ -35,13 +37,18 @@ export function SessionList(props: {
   /** Sets the Groups' order: every Group id, top first (a long press on a Group's header). */
   onReorderGroups: (ids: string[]) => void;
   usage: UsageSnapshot | null;
+  /** The Claude session host (DESIGN.md 2b): a pill in the foot while it is down or draining. */
+  sessionHost: SessionHostStatus | null;
   selected: string | null;
   now: number;
   topInset: number;
   bottomInset: number;
   connection: ConnectionState;
   onSelect: (s: SessionSummary) => void;
-  onNew: () => void;
+  /** A new session; a Group's menu names its Group, the Add menu names none. */
+  onNew: (projectId?: string) => void;
+  /** A session moved to another account lives under a new key: the screen follows it. */
+  onRekey: (from: string, to: string) => void;
   onSettings: () => void;
   /** The mark's action: no session selected. */
   onHome: () => void;
@@ -66,16 +73,15 @@ export function SessionList(props: {
   const sections = useMemo(() => sidebarSections(groups, props.folded, searching), [groups, props.folded, searching]);
   const badges = useMemo(() => headerBadges(activityCounts(props.sessions.values())), [props.sessions]);
   const usage = useMemo(() => usageRows(props.usage, props.now), [props.usage, props.now]);
-  // A long press on a Group's header: Move up / Move down, each offered only where it goes somewhere.
-  const offerMoves = (project: Project) => {
-    const { up, down } = groupMoves(props.projects, project.id);
-    if (!up && !down) return;
-    Alert.alert(project.name, undefined, [
-      ...(up ? [{ text: "Move up", onPress: () => props.onReorderGroups(up) }] : []),
-      ...(down ? [{ text: "Move down", onPress: () => props.onReorderGroups(down) }] : []),
-      { text: "Cancel", style: "cancel" as const },
-    ]);
-  };
+  const menus = useSidebarMenus({
+    pairing: props.pairing,
+    sessions: props.sessions,
+    projects: props.projects,
+    now: props.now,
+    onNewSession: props.onNew,
+    onRekey: props.onRekey,
+    onReorderGroups: props.onReorderGroups,
+  });
   const emptyText = listIsEmpty(groups) ? listEmptyText(props.loaded, isFilterActive(filter)) : null;
 
   return (
@@ -90,7 +96,7 @@ export function SessionList(props: {
           activeOnly={activeOnly}
           filterOpen={filterOpen}
           onToggleFilter={() => setFilterOpen((o) => !o)}
-          onNew={props.onNew}
+          onAdd={menus.openAddMenu}
         />
       </View>
       <View style={styles.views}>
@@ -108,23 +114,23 @@ export function SessionList(props: {
             section={section}
             first={section.key === sections[0]?.key}
             onToggle={() => props.onToggleFold(section.foldKey)}
-            onLongPress={section.group.project ? () => offerMoves(section.group.project!) : undefined}
+            onLongPress={section.group.project ? () => menus.openGroupMenu(section.group.project!) : undefined}
           />
         )}
         renderItem={({ item, section }) => (
-          <SessionRow s={item} groupKind={section.group.kind} selected={item.key === props.selected} onPress={() => props.onSelect(item)} />
+          <SessionRow s={item} groupKind={section.group.kind} selected={item.key === props.selected} onPress={() => props.onSelect(item)} onLongPress={() => menus.openSessionMenu(item)} />
         )}
         ItemSeparatorComponent={Gap}
         ListEmptyComponent={
           emptyText ? (
-            <Text accessibilityRole="alert" style={[type.small, styles.empty, { color: p.muted }]}>
+            <Text accessibilityRole="alert" style={[ui.xs, styles.empty, { color: p.muted }]}>
               {emptyText}
             </Text>
           ) : undefined
         }
         ListFooterComponent={<ConversationSearch pairing={props.pairing} query={query} onOpen={props.onOpenHit} />}
       />
-      <SidebarFooter usage={usage} bottomInset={props.bottomInset} pairing={props.pairing} onSettings={props.onSettings} />
+      <SidebarFooter usage={usage} sessionHost={props.sessionHost} connection={props.connection} bottomInset={props.bottomInset} pairing={props.pairing} onSettings={props.onSettings} />
       {filterOpen ? (
         <>
           <Press style={StyleSheet.absoluteFill} onPress={() => setFilterOpen(false)} android_ripple={{ color: "transparent" }} accessibilityLabel="Close filter" />
@@ -139,6 +145,7 @@ export function SessionList(props: {
           </View>
         </>
       ) : null}
+      {menus.sheet}
     </View>
   );
 }

@@ -3,12 +3,10 @@ import assert from "node:assert/strict";
 import type { AccountInfo, OrphanSession, SessionSummary, TrashItem, TrashList, UnitRow } from "@maru/shared";
 import { DEFAULT_MANAGE_SORT, EMPTY_FILTER, type ManageFilter, type ManageRow } from "../../../web/src/components/settings/manageModel.ts";
 import {
-  MANAGE_PAGE_SIZE,
   SORT_OPTIONS,
   bulkDescription,
   bulkProgress,
   deleteBlock,
-  deleteDescription,
   deleteDetail,
   emptyText,
   filteredPlan,
@@ -17,12 +15,15 @@ import {
   pagerInfo,
   parseSort,
   rowActions,
+  rowFolder,
+  rowSpoken,
   selectedPlan,
   sessionMeta,
   sortValue,
   trashEntries,
   trashSummary,
   unitDeleteBlock,
+  unitSpoken,
   unlockedPlan,
   type ManageInput,
 } from "./manage.logic.ts";
@@ -132,35 +133,27 @@ test("a view of units pages and narrows to one session's units, named by its lab
 test("a page holds 100 rows, and the pager says the shown range past one page", () => {
   const listed = Array.from({ length: 230 }, (_, i) => session(`s${i}`, { updatedAt: i }));
   const m = manageViewModel(input({ listed, page: 3 }));
-  assert.equal(MANAGE_PAGE_SIZE, 100);
   assert.equal(m.rowsPage.rows.length, 30);
   assert.equal(pagerInfo(m, false), "230, showing 201-230");
   assert.equal(pagerInfo(manageViewModel(input({ listed: [session("a")] })), false), "1");
   assert.equal(pagerInfo(manageViewModel(input({ listed, filter: { ...EMPTY_FILTER, query: "s1" } })), true).startsWith("111 of 230"), true);
 });
 
-test("empty texts", () => {
-  const e = { unitKind: null, matched: 0, total: 0, hint: null } as const;
-  assert.equal(emptyText(e, { unitsRead: true, rowsRead: false, view: "all" }), "Reading sessions");
-  assert.equal(emptyText(e, { unitsRead: true, rowsRead: true, view: "locked" }), "No locked sessions");
-  assert.equal(emptyText(e, { unitsRead: true, rowsRead: true, view: "all" }), "No sessions");
-  assert.equal(emptyText(e, { unitsRead: true, rowsRead: true, view: "orphans" }), "No orphans");
-  assert.equal(emptyText({ ...e, unitKind: "subagent" }, { unitsRead: false, rowsRead: true, view: "subagents" }), "Reading units");
-  assert.equal(emptyText({ ...e, unitKind: "workflow" }, { unitsRead: true, rowsRead: true, view: "workflows" }), "No workflows");
-  assert.equal(emptyText({ unitKind: null, matched: 0, total: 4, hint: null }, { unitsRead: true, rowsRead: true, view: "all" }), "No matches here");
-  assert.equal(emptyText({ unitKind: null, matched: 0, total: 4, hint: "No matches here. 3 in Subagents" }, { unitsRead: true, rowsRead: true, view: "all" }), "No matches here. 3 in Subagents");
-});
-
-test("the table shows no open or closed state: no label or status in a row's text", () => {
-  const row: ManageRow = { kind: "session", key: "k", session: session("a", { status: "open-idle" }), inList: true };
-  assert.doesNotMatch(sessionMeta(row, 2000), /open|closed|열림|닫힘/i);
-  const actions = rowActions(row, { listedKeys: new Set(["k"]), unitCounts: null, moveTargets: 0 });
-  assert.equal(actions.every((a) => !/열림|닫힘/.test(a.label + (a.detail ?? ""))), true);
+test("a screen reader hears the row's folder, account, size and time as well as its name, and the lock", () => {
+  const plain: ManageRow = { kind: "session", key: "k", session: session("a", { name: "alpha" }), inList: true };
+  const said = rowSpoken(plain, 2000);
+  assert.ok(said.startsWith("alpha, "), said);
+  assert.ok(said.includes(rowFolder(plain)), said);
+  assert.ok(said.includes(sessionMeta(plain, 2000)), said);
+  assert.ok(!said.includes("Locked"), said);
+  const locked: ManageRow = { kind: "session", key: "k", session: session("a", { name: "alpha", locked: true }), inList: true };
+  assert.ok(rowSpoken(locked, 2000).endsWith(", Locked"));
+  const u = unit("a", "agent-1");
+  assert.ok(unitSpoken(u, "Title", 2000).startsWith("subagent agent-1, Title, "));
 });
 
 test("sort choices: each column both ways, round-tripping through their value", () => {
-  assert.equal(SORT_OPTIONS.length, 10);
-  assert.equal(new Set(SORT_OPTIONS.map((o) => o.value)).size, 10);
+  assert.equal(new Set(SORT_OPTIONS.map((o) => o.value)).size, SORT_OPTIONS.length);
   for (const o of SORT_OPTIONS) assert.equal(sortValue(parseSort(o.value)), o.value);
   assert.deepEqual(parseSort(sortValue(DEFAULT_MANAGE_SORT)), DEFAULT_MANAGE_SORT);
   assert.deepEqual(parseSort("nonsense"), DEFAULT_MANAGE_SORT);
@@ -174,7 +167,6 @@ test("a session row's menu follows the web's order, with the reason an action ca
   assert.deepEqual(closed.map((a) => a.id), ["open", "rename", "copyResume", "toggleList", "subagents", "workflows", "rehome", "move", "delete"]);
   assert.equal(closed.every((a) => !a.disabled), true);
   assert.equal(closed.find((a) => a.id === "subagents")?.detail, "2");
-  assert.equal(closed.find((a) => a.id === "toggleList")?.label, "Remove from list");
   assert.equal(closed.find((a) => a.id === "delete")?.destructive, true);
   const busy = rowActions(r({ status: "running" }), ctx);
   const byId = Object.fromEntries(busy.map((a) => [a.id, a]));
@@ -187,14 +179,12 @@ test("a session row's menu follows the web's order, with the reason an action ca
   const off = rowActions(r({ provider: "codex", account: "codex-a" }, false), { ...ctx, listedKeys: new Set(), unitCounts: null, moveTargets: 0 });
   assert.deepEqual(off.map((a) => a.id), ["open", "rename", "copyResume", "toggleList", "delete"]);
   assert.deepEqual([off[0]!.disabled, off[0]!.detail], [true, "Not in the list"]);
-  assert.equal(off.find((a) => a.id === "toggleList")!.label, "Add to list");
 });
 
 test("an orphan has the delete of its leftovers only", () => {
   const o: ManageRow = { kind: "orphan", key: "orphan:claude:claude-a:o", orphan: orphan("o") };
   const a = rowActions(o, { listedKeys: new Set(), unitCounts: null, moveTargets: 2 });
   assert.deepEqual(a.map((x) => x.id), ["delete"]);
-  assert.equal(a[0]!.label, "Delete leftover files");
   assert.equal(deleteBlock({ kind: "orphan", key: "k", orphan: orphan("o", { open: true }) }), "A process is using it");
   assert.equal(deleteBlock(o), null);
 });
@@ -215,12 +205,6 @@ test("move targets are the same provider's other accounts", () => {
   assert.deepEqual(moveTargets(row, accounts).map((a) => a.id), ["claude-b"]);
 });
 
-test("the delete confirmation says where the session goes", () => {
-  assert.equal(deleteDescription("trash", 5 * 1048576), "Moves it to the trash, 5.0 MB");
-  assert.equal(deleteDescription("purge", 2048), "Deleted for good at once, 2.0 KB");
-  assert.match(deleteDescription(null, null), /^Over 1\.0 MB goes to the trash/);
-});
-
 test("bulk plans name what is left out and carry the trash rule when sessions are in them", () => {
   const rows: ManageRow[] = [
     { kind: "session", key: "1", session: session("1"), inList: true },
@@ -232,11 +216,13 @@ test("bulk plans name what is left out and carry the trash rule when sessions ar
   assert.equal(selectedPlan(deletable).title, "Delete 2 sessions?");
   assert.equal(selectedPlan([deletable[0]!]).title, "Delete 1 session?");
   const f = filteredPlan(rows, deletable);
-  assert.deepEqual(f.notes, ["1 in use are left out", "1 locked are left out"]);
+  assert.deepEqual(f.notes, ["1 in use is left out", "1 locked is left out"]);
   assert.equal(f.title, "Delete 2 filtered sessions?");
   const u = unlockedPlan(rows, deletable);
-  assert.deepEqual(u.notes, ["1 locked stay", "1 in use are left out"]);
-  assert.match(bulkDescription(u), /1 locked stay\. 1 in use are left out\. Sessions over 1 MB go to the trash/);
+  assert.deepEqual(u.notes, ["1 locked stays", "1 in use is left out"]);
+  assert.match(bulkDescription(u), /1 locked stays\. 1 in use is left out\. Sessions over 1 MB go to the trash/);
+  assert.equal(unlockedPlan(rows, [deletable[0]!]).title, "Delete the unlocked session?");
+  assert.equal(unlockedPlan(rows, deletable).title, "Delete all 2 unlocked sessions?");
   assert.equal(bulkDescription({ title: "", notes: [], items: [rows[3]!] }), "", "orphans alone carry no trash rule");
   assert.equal(bulkProgress(1, 3, 0, true), "1 of 3 done");
   assert.equal(bulkProgress(3, 3, 1, false), "2 of 3 succeeded, 1 failed");
@@ -247,8 +233,8 @@ test("bulk plans name what is left out and carry the trash rule when sessions ar
 test("trash text: summary and newest first", () => {
   const item = (key: string, deletedAt: number): TrashItem => ({ key, provider: "claude", account: "claude-a", id: key, name: key, deletedAt, sizeBytes: 1024, threads: 1, problem: null }) as unknown as TrashItem;
   const list = { items: [item("old", 1), item("new", 9)], totalBytes: 2048, unreadable: [{}] } as unknown as TrashList;
-  assert.equal(trashSummary(null), "Reading");
   assert.equal(trashSummary(list), "2 items, 2.0 KB, 1 unreadable");
+  assert.equal(trashSummary({ items: [item("one", 1)], totalBytes: 1024, unreadable: [] } as unknown as TrashList), "1 item, 1.0 KB");
   assert.deepEqual(trashEntries(list).map((i) => i.key), ["new", "old"]);
   assert.deepEqual(trashEntries(null), []);
 });

@@ -14,7 +14,7 @@
 // terminal text size, the two zooms), one step per notch. The two text sizes and the terminal's
 // are in pt and the scales are percents; 1pt is 1 CSS px.
 import { PlusIcon } from "lucide-react";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 
 import {
   CHAT_CODE_PRESETS,
@@ -48,7 +48,7 @@ import { MarkdownCodeBlock, MarkdownCodeBlockCode } from "../chat/MarkdownCodeBl
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SegmentedChoice, SwatchChoice, type SwatchOption } from "./choiceControls";
+import { ControlDescriptionProvider, SegmentedChoice, SwatchChoice, useControlDescriptionId, type SwatchOption } from "./choiceControls";
 import { FollowableNumberSetting, NumberSetting } from "./numberControls";
 import { SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { TerminalThemeRows } from "./TerminalThemeRows";
@@ -73,8 +73,13 @@ const BUBBLE_SWATCHES: readonly SwatchOption[] = MESSAGE_BUBBLE_STYLES.map((b) =
 const CUSTOM_RAINBOW = "conic-gradient(#f87171, #facc15, #4ade80, #60a5fa, #c084fc, #f87171)";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-/** How an area's zoom wheel is named in the rows' descriptions (lib/areaZoom.ts isZoomWheel). */
-const ZOOM_WHEEL = IS_MAC ? "⌘+wheel" : "Ctrl+wheel";
+/**
+ * The rows' description of the zoom wheel (lib/areaZoom.ts isZoomWheel): a sentence, and only where
+ * there is a wheel (a touch screen has none, review A9).
+ */
+function ZoomWheelHint(props: { over: string }) {
+  return <span className="pointer-coarse:hidden">{`Also changes with ${IS_MAC ? "⌘" : "Ctrl"} and the mouse wheel over ${props.over}`}</span>;
+}
 
 function fontId(value: string): TerminalFontId | null {
   return TERMINAL_FONTS.find((f) => f.id === value)?.id ?? null;
@@ -85,16 +90,17 @@ function Row(props: {
   title: string;
   changed: boolean;
   onReset: () => void;
-  description?: string;
+  description?: ReactNode;
   control: ReactNode;
   children?: ReactNode;
 }) {
+  const descriptionId = useId();
   return (
     <SettingsRow
       title={props.title}
-      description={props.description}
+      description={props.description ? <span id={descriptionId}>{props.description}</span> : undefined}
       resetAction={props.changed ? <SettingResetButton label={props.title} onClick={props.onReset} /> : null}
-      control={props.control}
+      control={<ControlDescriptionProvider value={props.description ? descriptionId : undefined}>{props.control}</ControlDescriptionProvider>}
     >
       {props.children}
     </SettingsRow>
@@ -164,6 +170,7 @@ export function DisplayPanel() {
           control={
             <SwatchChoice
               label="My message bubble color"
+              showName
               value={prefs.messageBubble}
               options={BUBBLE_SWATCHES}
               onChange={(v) => setDisplayPrefs({ messageBubble: normalizeMessageBubble(v) })}
@@ -197,12 +204,12 @@ export function DisplayPanel() {
             />
             {backdrop.backdrop !== "off" ? (
               <Row
-                title="Transparency"
+                title="Window transparency"
                 changed={backdrop.transparency !== DEFAULT_BACKDROP.transparency}
                 onReset={() => setBackdrop({ transparency: DEFAULT_BACKDROP.transparency })}
                 control={
                   <NumberSetting
-                    label="Transparency"
+                    label="Window transparency"
                     value={backdrop.transparency}
                     range={BACKDROP_RANGE}
                     unit="%"
@@ -260,12 +267,12 @@ export function DisplayPanel() {
           }
         />
         <Row
-          title="Conversation font"
+          title="Chat font"
           changed={prefs.chatFont !== DEFAULT_DISPLAY_PREFS.chatFont}
           onReset={() => setDisplayPrefs({ chatFont: DEFAULT_DISPLAY_PREFS.chatFont })}
           control={
             <ChoiceSelect
-              label="Conversation font"
+              label="Chat font"
               value={prefs.chatFont}
               wide
               options={CHAT_FONT_OPTIONS}
@@ -276,13 +283,13 @@ export function DisplayPanel() {
           <ChatTextPreview />
         </Row>
         <Row
-          title="Conversation text size"
-          description={ZOOM_WHEEL}
+          title="Chat text size"
+          description={<ZoomWheelHint over="the conversation" />}
           changed={prefs.chatText !== DEFAULT_DISPLAY_PREFS.chatText}
           onReset={() => setDisplayPrefs({ chatText: DEFAULT_DISPLAY_PREFS.chatText })}
           control={
             <NumberSetting
-              label="Conversation text size"
+              label="Chat text size"
               value={prefs.chatText}
               range={CHAT_TEXT_RANGE}
               unit="pt"
@@ -342,7 +349,7 @@ export function DisplayPanel() {
         />
         <Row
           title="Terminal text size"
-          description={ZOOM_WHEEL}
+          description={<ZoomWheelHint over="the terminal" />}
           changed={term.fontSize !== DEFAULT_TERMINAL_PREFS.fontSize}
           onReset={() => setTerminalPrefs({ fontSize: DEFAULT_TERMINAL_PREFS.fontSize })}
           control={
@@ -357,7 +364,7 @@ export function DisplayPanel() {
         />
         <Row
           title="Sidebar scale"
-          description={ZOOM_WHEEL}
+          description={<ZoomWheelHint over="the sidebar" />}
           changed={sidebarZoom !== AREA_ZOOM_DEFAULTS.sidebar}
           onReset={() => setAreaZoom("sidebar", AREA_ZOOM_DEFAULTS.sidebar)}
           control={
@@ -366,38 +373,11 @@ export function DisplayPanel() {
         />
         <Row
           title="Right panel scale"
-          description={ZOOM_WHEEL}
+          description={<ZoomWheelHint over="the right panel" />}
           changed={panelZoom !== AREA_ZOOM_DEFAULTS.panel}
           onReset={() => setAreaZoom("panel", AREA_ZOOM_DEFAULTS.panel)}
           control={
             <NumberSetting label="Right panel scale" value={panelZoom} range={AREA_ZOOM_RANGE} unit="%" onChange={(v) => setAreaZoom("panel", v)} />
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection
-        title="View"
-        headerAction={
-          <SectionResetButton
-            disabled={term.defaultMode === DEFAULT_TERMINAL_PREFS.defaultMode}
-            onClick={() => setTerminalPrefs({ defaultMode: DEFAULT_TERMINAL_PREFS.defaultMode })}
-          />
-        }
-      >
-        <Row
-          title="Default view mode"
-          changed={term.defaultMode !== DEFAULT_TERMINAL_PREFS.defaultMode}
-          onReset={() => setTerminalPrefs({ defaultMode: DEFAULT_TERMINAL_PREFS.defaultMode })}
-          control={
-            <SegmentedChoice
-              label="Default view mode"
-              value={term.defaultMode}
-              options={[
-                { value: "chat", label: "Chat" },
-                { value: "terminal", label: "Terminal" },
-              ]}
-              onChange={(v) => setTerminalPrefs({ defaultMode: v === "terminal" ? "terminal" : "chat" })}
-            />
           }
         />
       </SettingsSection>
@@ -433,9 +413,10 @@ function ChatCodeBackgroundControl(props: { value: ChatCodeBackground }) {
     },
   ];
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
+    <div className="flex min-w-0 flex-wrap items-center justify-start gap-3 @min-[32rem]/settings-row:justify-end">
       <SwatchChoice
         label="Code block color"
+        showName
         value={selected}
         options={options}
         onChange={(next) => {
@@ -456,6 +437,7 @@ function ChatCodeBackgroundControl(props: { value: ChatCodeBackground }) {
 function CustomColorInputs(props: { value: `#${string}` }) {
   const [draft, setDraft] = useState<string | null>(null);
   const invalid = draft !== null && parseHexColor(draft) === null;
+  const errorId = useId();
   return (
     <>
       <input
@@ -467,7 +449,7 @@ function CustomColorInputs(props: { value: `#${string}` }) {
           setDraft(null);
           if (hex) setDisplayPrefs({ chatCodeBackground: hex });
         }}
-        className="size-7 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-0.5 [&::-webkit-color-swatch]:rounded-[4px] [&::-webkit-color-swatch]:border-none [&::-webkit-color-swatch-wrapper]:p-0"
+        className="size-7 shrink-0 cursor-pointer rounded-md border border-control-border bg-transparent p-0.5 [&::-webkit-color-swatch]:rounded-[4px] [&::-webkit-color-swatch]:border-none [&::-webkit-color-swatch-wrapper]:p-0"
       />
       <Input
         nativeInput
@@ -476,6 +458,7 @@ function CustomColorInputs(props: { value: `#${string}` }) {
         className="w-24 shrink-0"
         aria-label="Chat code block color hex"
         aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
         autoCapitalize="off"
         autoComplete="off"
         spellCheck={false}
@@ -492,6 +475,11 @@ function CustomColorInputs(props: { value: `#${string}` }) {
           if (event.key === "Escape") setDraft(null);
         }}
       />
+      {invalid ? (
+        <span id={errorId} role="alert" className="basis-full text-start text-xs text-destructive-foreground @min-[32rem]/settings-row:text-end">
+          Use six hex digits, like #1c1c1c
+        </span>
+      ) : null}
     </>
   );
 }
@@ -520,7 +508,7 @@ function PreviewCodeBlock(props: { code: string; language: string }) {
 function ChatCodePreview() {
   return (
     <div data-chat-text="" className="contents">
-      <div role="group" aria-label="Chat code preview" className="mt-1 mb-3 space-y-3 rounded-lg border border-border bg-background p-3">
+      <div role="group" aria-label="Chat code preview" inert className="mt-1 mb-3 space-y-3 rounded-lg border border-border bg-background p-3">
         <PreviewProse className="text-foreground/90">
           <p>
             <code>formatUser</code> uses the name and <code>email</code> together
@@ -546,7 +534,7 @@ function ChatCodePreview() {
 function ChatTextPreview() {
   return (
     <div data-chat-text="" className="contents">
-      <div role="group" aria-label="Conversation font preview" className="mt-1 mb-3 rounded-lg border border-border bg-background p-3">
+      <div role="group" aria-label="Chat font preview" inert className="mt-1 mb-3 rounded-lg border border-border bg-background p-3">
         <PreviewProse className="text-foreground/90">
           <p>
             English and 한글 in one sentence, with <code>inline code</code> inside it 0O 1lI
@@ -571,7 +559,7 @@ function TerminalPreview(props: { font: TerminalFontId; size: number }) {
     <div
       role="img"
       aria-label="Terminal font preview"
-      className="term-root mt-1 mb-3 flex-none overflow-x-auto rounded-lg border border-border px-3 py-2 whitespace-pre"
+      className="term-root mt-1 mb-3 flex-none rounded-lg border border-border px-3 py-2 whitespace-pre-wrap [overflow-wrap:anywhere]"
       style={{ ...terminalRootStyle({ font: props.font, fontSize: props.size }), ...themeStyle } as CSSProperties}
     >
       <div>
@@ -592,6 +580,7 @@ function ChoiceSelect(props: {
   onChange: (v: string) => void;
 }) {
   const current = props.options.find((o) => o.value === props.value);
+  const describedBy = useControlDescriptionId();
   return (
     <Select
       value={props.value}
@@ -599,12 +588,12 @@ function ChoiceSelect(props: {
         if (typeof next === "string" && props.options.some((o) => o.value === next)) props.onChange(next);
       }}
     >
-      <SelectTrigger size="sm" className={props.wide ? "w-56 shrink-0" : "w-auto shrink-0"} aria-label={props.label}>
+      <SelectTrigger size="sm" className={props.wide ? "w-56 shrink-0" : "w-auto shrink-0"} aria-label={props.label} aria-describedby={describedBy}>
         <SelectValue>{current?.label ?? props.value}</SelectValue>
       </SelectTrigger>
       <SelectPopup align="end" alignItemWithTrigger={false}>
         {props.options.map((o) => (
-          <SelectItem hideIndicator key={o.value} value={o.value}>
+          <SelectItem key={o.value} value={o.value}>
             <span style={o.fontFamily ? { fontFamily: o.fontFamily } : undefined}>{o.label}</span>
           </SelectItem>
         ))}

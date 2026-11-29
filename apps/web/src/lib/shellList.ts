@@ -34,8 +34,11 @@ export async function refreshShells(): Promise<void> {
     return;
   }
   if (gen !== generation) return;
-  list = next;
-  emit();
+  // An unchanged list keeps its identity: the sidebar and panes read it every 3 s and must not redraw for nothing.
+  if (list === null || JSON.stringify(list) !== JSON.stringify(next)) {
+    list = next;
+    emit();
+  }
   const alive = new Set(next.map((s) => s.id));
   for (const h of [...readHandlers]) h(alive);
 }

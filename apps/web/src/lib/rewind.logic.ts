@@ -119,6 +119,19 @@ export function restoreShown(t: RewindTarget, preview: SessionRewindPreview | nu
   return null;
 }
 
+/** The confirm step's words, shared by the web dialog and the Android sheet so they cannot drift. */
+export const REWIND_TEXT = {
+  confirmDescription: "Rewinds to before this message was sent",
+  loading: "Loading messages",
+  conversationGoesBack: "The conversation goes back to before this message was sent",
+  conversationStays: "The conversation stays as it is",
+  noCodeChanged: "No code changed, nothing to restore",
+  noFilesFound: "No files edited after this message were found in the transcript (checked when you rewind)",
+  codeRestored: "The code will be restored:",
+  filesRestored: "Files edited after this message will be restored:",
+  codeStays: "The code stays as it is",
+} as const;
+
 /** The warning the CLI shows while the code can go back (yui). */
 export const RESTORE_WARNING = "Restored files go back whole, losing later changes by anyone. Bash changes to other files are not undone.";
 

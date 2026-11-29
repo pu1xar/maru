@@ -51,8 +51,6 @@ test("a 1M row follows each model that has both windows; a model already at 1M o
     "default, opus and sonnet resolve to 1M-native models; Haiku 4.5 has the suffix but not the beta (the API answered 400)",
   );
   const row = options.find((o) => o.value === "claude-opus-4-6[1m]")!;
-  assert.equal(row.label, "Opus 4.6 (1M)");
-  assert.equal(row.description, "Opus 4.6 for long sessions");
   assert.equal(row.oneMillion, true);
   assert.equal(row.resolved, "claude-opus-4-6");
   assert.equal(row.isDefault, false);

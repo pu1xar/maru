@@ -2,25 +2,34 @@
 // TerminalMarkdown.tsx counterpart): bold text without marks, inline code in the accent color,
 // "- " and "1. " markers, code without fences, box tables, a bar before a quote. One empty line
 // separates blocks unless the source wrote them on adjoining lines (tight).
-import { memo, useMemo } from "react";
+import { createContext, memo, use, useMemo } from "react";
 import { Linking, StyleSheet, View } from "react-native";
 import { listMarker, terminalMarkdownBlocks, type TermMdBlock, type TermSpan } from "../../lib/terminalMarkdown.logic.ts";
+import { codeFileTarget, linkFileTarget } from "../../lib/markdownFiles.ts";
+import { useFileOpen } from "../files/FileOpenContext.ts";
 import { R, T, roleColor, useTerm } from "./term.tsx";
 
+/** The session's folder, where a relative file path in the text is looked for (the web's TerminalMarkdown `cwd`). */
+export const TermCwdCtx = createContext<string | undefined>(undefined);
+
 function Spans({ spans }: { spans: readonly TermSpan[] }) {
+  const cwd = use(TermCwdCtx);
+  const open = useFileOpen();
   return (
     <>
       {spans.map((s, i) => {
         const href = s.link;
+        // A code span or a link that names a file opens it in the Files panel (the web's TermPath); other links open in the phone's browser.
+        const file = open ? (s.code ? codeFileTarget(s.t, cwd) : href ? linkFileTarget(href, cwd) : null) : null;
         return (
           <R
             key={i}
             bold={s.bold}
             italic={s.italic}
-            underline={s.underline || href !== undefined}
-            // Bold text of the default color is the profile's bold color; code is the accent; a link opens in the phone's browser.
+            underline={s.underline || href !== undefined || file !== null}
+            // Bold text of the default color is the profile's bold color; code is the accent.
             c={s.code ? "accent" : s.dim ? "dim" : s.bold ? "strong" : undefined}
-            onPress={href ? () => void Linking.openURL(href).catch(() => undefined) : undefined}
+            onPress={file && open ? () => open(file) : href ? () => void Linking.openURL(href).catch(() => undefined) : undefined}
           >
             {s.t}
           </R>

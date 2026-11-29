@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import type { WorkLogEntry } from "../../session-logic.ts";
 import {
-  subagentGroupSummary,
   summarizeSubagentStatuses,
 } from "../../client-runtime/state/subagentDisplay.ts";
 import { subagentGroupTiming } from "./TimelineV2EventRow.logic.ts";
@@ -16,7 +15,6 @@ import {
 import {
   buildToolCallExpandedBody,
   thoughtPreviewText,
-  workEntryIconName,
   workEntryRawCommand,
 } from "./TimelineWorkEntryRow.logic.ts";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic.ts";
@@ -50,11 +48,6 @@ test("subagent group: Korean summary puts each count first and joins them with c
   );
   // A stopped agent reads as the cards name it, cancelled or interrupted alike.
   assert.equal(summarizeSubagentStatuses(["cancelled", "idle"]), "1 stopped, 1 idle");
-  assert.deepEqual(subagentGroupSummary([{ status: "running" }, { status: "completed" }]), {
-    label: "2 subagents started",
-    active: true,
-    failed: false,
-  });
 });
 
 test("subagent card: detail shows progress while working and the result once settled", () => {
@@ -125,15 +118,6 @@ test("expanded tool body skips what the row label already shows", () => {
   // Paths read from the workspace folder name, once each.
   const changed = entry({ changedFiles: ["/w/src/a.ts", "/w/src/a.ts"] });
   assert.equal(buildToolCallExpandedBody(changed, "/w", "Changed a.ts", null), "w/src/a.ts");
-});
-
-test("work entry icons follow the item type", () => {
-  assert.equal(workEntryIconName(entry({ itemType: "todo_list", tone: "info" })), "list-todo");
-  assert.equal(
-    workEntryIconName(entry({ itemType: "user_input_request", tone: "tool" })),
-    "message-circle",
-  );
-  assert.equal(workEntryIconName(entry({ tone: "thinking", itemType: "reasoning" })), "brain");
 });
 
 test("working timer counts seconds, then switches to the duration format", () => {

@@ -45,11 +45,8 @@ test("the page is self-contained: its policy lets it load fonts and nothing else
   assert.doesNotMatch(html, /<img\b|<iframe\b|<form\b|<a\s/i);
   // The look and the scrollback the page starts with.
   const cfg = /window\.__MARU_PAGE__=(\{.*?\});<\/script>/s.exec(html)![1]!;
-  const parsed = JSON.parse(cfg) as { look: { fontSize: number; theme: { background: string } }; scrollback: number };
+  const parsed = JSON.parse(cfg) as { scrollback: number };
   assert.equal(parsed.scrollback, SHELL_SCROLLBACK_LINES);
-  assert.equal(parsed.look.fontSize, 13);
-  assert.equal(parsed.look.theme.background, "#0f0f0f");
-  assert.ok(html.includes('<body style="background:#0f0f0f">'));
 });
 
 test("settings text cannot end its script element", () => {

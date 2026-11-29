@@ -5,6 +5,7 @@ import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Text } from "../ui/Text.tsx";
 import { BotIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react-native";
+import { FadedIcon } from "../ui/FadedIcon.tsx";
 import type { OrchestrationV2Notification, OrchestrationV2Subagent, OrchestrationV2TurnItem } from "@maru/shared";
 import { formatSubagentDisplayTitle, subagentGroupSummary, summarizeSubagentStatuses } from "../../../../web/src/client-runtime/state/subagentDisplay.ts";
 import { SUBAGENT_STATUS_LABEL, subagentDetailLine, subagentResumedSince } from "../../../../web/src/components/chat/V2LifecycleRow.logic.ts";
@@ -22,6 +23,7 @@ import { usePalette, type Palette } from "../../theme.ts";
 import { type } from "../../typography.ts";
 import { Press } from "../Press.tsx";
 import { ProviderIcon } from "../sidebar/ProviderIcon.tsx";
+import { WithBackground } from "./BackgroundButton.tsx";
 import { ROW_HIT_SLOP, useTimelineCtx } from "./TimelineContext.ts";
 import { useNow } from "./useNow.ts";
 
@@ -74,7 +76,9 @@ export function SubagentCard({ item, event }: { item: SubagentItem; event?: { st
   const now = useNow(isSubagentActive(liveStatus) ? 1000 : null);
   const elapsed = event ? event.timestamp : subagentElapsedText({ status: liveStatus, startedAt: live?.startedAt ?? item.startedAt, completedAt: live?.completedAt ?? item.completedAt }, now);
   const failedColor = tones(p).error;
-  return (
+  // A foreground Agent call that runs offers "Background" beside its card (web V2LifecycleRow); workflows and background agents do not.
+  const foreground = !event && liveStatus === "running" && live?.background !== true && !live?.workflow;
+  const card = (
     <Press
       onPress={childThreadId ? () => ctx.openThread(childThreadId) : undefined}
       hitSlop={ROW_HIT_SLOP}
@@ -89,9 +93,10 @@ export function SubagentCard({ item, event }: { item: SubagentItem; event?: { st
       </View>
       {wordShown ? <Text style={[type.small, { color: failed ? failedColor : p.muted }]}>{statusLabel}</Text> : null}
       {elapsed ? <Text style={[type.small, { color: p.muted, fontVariant: ["tabular-nums"] }]}>{elapsed}</Text> : null}
-      {childThreadId ? <ChevronRightIcon size={14} color={withAlpha(p.muted, 0.6)} /> : null}
+      {childThreadId ? <FadedIcon opacity={0.6}><ChevronRightIcon size={14} color={p.muted} /></FadedIcon> : null}
     </Press>
   );
+  return foreground ? <WithBackground itemId={item.id} kind="agent">{card}</WithBackground> : card;
 }
 
 const NOTIFICATION_OUTCOME_STATUS: Record<OrchestrationV2Notification["outcome"], OrchestrationV2TurnItem["status"] | null> = {

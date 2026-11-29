@@ -2,10 +2,13 @@
 // pill, the account usage lines, then the settings row, under a parting line. The web's pill says the
 // server runs another version and reloads the page; the phone's says an update came down and a press
 // restarts into it.
-import { StyleSheet, View } from "react-native";
+import { Alert, StyleSheet, View } from "react-native";
 import { Text } from "../ui/Text.tsx";
 import { SettingsIcon } from "lucide-react-native";
 import * as Updates from "expo-updates";
+import type { SessionHostStatus } from "@maru/shared";
+import type { ConnectionState } from "../../lib/connection.ts";
+import { sessionHostAlertText, sessionHostNotice } from "../../lib/sessionHostNotice.logic.ts";
 import { INSTALL_HEADLINE, installDetail } from "../../lib/apkUpdate.logic.ts";
 import type { Pairing } from "../../lib/pairing.ts";
 import { describeApkDownload, useApkDownload, useInstallStatus } from "../../lib/useInstall.ts";
@@ -19,17 +22,20 @@ import { Btn } from "../ui/Btn.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 import { useSidebarColors } from "./useSidebarColors.ts";
 
-export function SidebarFooter(props: { usage: UsageRow[]; bottomInset: number; pairing: Pairing; onSettings: () => void }) {
+export function SidebarFooter(props: { usage: UsageRow[]; sessionHost: SessionHostStatus | null; connection: ConnectionState; bottomInset: number; pairing: Pairing; onSettings: () => void }) {
   const p = usePalette();
+  const sc = useSidebarColors();
   return (
     <View style={[styles.foot, { borderTopColor: p.border, paddingBottom: 8 + props.bottomInset }]}>
       <ReleasePill />
       <InstallPill pairing={props.pairing} />
       <UpdatePill />
+      <SessionHostPill host={props.sessionHost} connection={props.connection} />
       <UsageLines rows={props.usage} />
       <Press onPress={props.onSettings} accessibilityRole="button" accessibilityLabel="Settings" hitSlop={{ top: 6, bottom: 6 }} style={styles.settings}>
-        <SettingsIcon size={16} color={p.muted} />
-        <Text style={[type.sidebar, { color: p.muted, fontWeight: "500" }]}>Settings</Text>
+        {/* SidebarMenuButton: the icon is --sidebar-icon-color and the idle label is muted (80% in dark), medium weight. */}
+        <SettingsIcon size={16} color={sc.icon} />
+        <Text style={[type.sidebar, { color: sc.menuText, fontWeight: "500" }]}>Settings</Text>
       </Press>
     </View>
   );
@@ -102,6 +108,29 @@ function UpdatePill() {
   );
 }
 
+/**
+ * SessionHostNotice's pill: a warning dot and one line while the Claude session host is down or
+ * draining (DESIGN.md 2b). The web keeps the detail in a tooltip; a press opens it as an alert.
+ */
+function SessionHostPill({ host, connection }: { host: SessionHostStatus | null; connection: ConnectionState }) {
+  const sc = useSidebarColors();
+  const view = sessionHostNotice(host, connection);
+  if (!view) return null;
+  return (
+    <Press
+      onPress={() => Alert.alert(view.title, sessionHostAlertText(view))}
+      accessibilityRole="button"
+      accessibilityLabel={`${view.title}, ${view.detail}`}
+      style={[styles.pill, { backgroundColor: sc.warningPill.bg }]}
+    >
+      <View style={[styles.pillDot, { backgroundColor: sc.warning }]} />
+      <Text style={[type.tiny, { color: sc.warningPill.fg, fontWeight: "500", flex: 1 }]} numberOfLines={1}>
+        {view.title}
+      </Text>
+    </Press>
+  );
+}
+
 /** UsageFooter: one line per account, a bar per window and no numbers; the summary is the line's label. */
 function UsageLines(props: { rows: UsageRow[] }) {
   const p = usePalette();
@@ -109,7 +138,15 @@ function UsageLines(props: { rows: UsageRow[] }) {
   return (
     <View accessibilityLabel="Account usage" style={{ gap: 2 }}>
       {props.rows.map((r) => (
-        <View key={r.key} accessible accessibilityRole="image" accessibilityLabel={r.summary} style={styles.usageRow}>
+        // The web's hover card (the window lines, why there is no reading, the stale note) opens on a press.
+        <Press
+          key={r.key}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={r.summary}
+          onPress={() => Alert.alert(r.label, r.detail.join("\n"))}
+          style={styles.usageRow}
+        >
           <ProviderIcon provider={r.provider} size={12} />
           <Text style={[type.tiny, styles.account, { color: r.active ? p.text : p.muted }]} numberOfLines={1}>
             {r.label}
@@ -119,7 +156,7 @@ function UsageLines(props: { rows: UsageRow[] }) {
               <Bar key={i} bar={b} stale={r.stale} />
             ))}
           </View>
-        </View>
+        </Press>
       ))}
     </View>
   );
@@ -140,11 +177,11 @@ function Bar(props: { bar: UsageRow["bars"][number]; stale: boolean }) {
 
 const styles = StyleSheet.create({
   // px-2 and pt-2 above a parting line (the sidebar's footer), 8 between its blocks.
-  foot: { gap: 8, paddingHorizontal: 8, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  foot: { gap: 8, paddingHorizontal: 8, paddingTop: 8, borderTopWidth: 1 },
   pill: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8 },
   pillTall: { alignItems: "flex-start" },
   pillDot: { width: 6, height: 6, borderRadius: 3 },
-  usageRow: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 20, paddingHorizontal: 4 },
+  usageRow: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 20, paddingHorizontal: 4, borderRadius: 6 },
   account: { width: 56 },
   bars: { flex: 1, minWidth: 0, gap: 2 },
   track: { height: 3, borderRadius: 2, overflow: "hidden" },

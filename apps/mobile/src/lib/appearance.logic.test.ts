@@ -3,7 +3,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   APPEARANCE_KEYS,
-  APP_SIDEBAR_ZOOM_DEFAULT,
   CODE_FAMILY,
   INLINE_CODE_FAMILY,
   TERMINAL_FAMILY,
@@ -13,6 +12,7 @@ import {
   normalizeAppearance,
   readAppearanceFrom,
   resolveTextStyle,
+  SYSTEM_FAMILY,
   textEnv,
   type AppearancePrefs,
 } from "./appearance.logic.ts";
@@ -24,14 +24,9 @@ function store(values: Record<string, string>): (key: string) => string | null {
 // Faces with a font CDN as a deployment sets it (build.env MARU_FONT_CDN).
 const BON_FACES = codeFaces("https://cdn.example.com/fonts/v1/bon-google-sans-code");
 
-test("nothing stored is the web's defaults, with the drawer at 100% and the theme dark", () => {
+test("nothing stored is the defaults", () => {
   const prefs = readAppearanceFrom(store({}));
   assert.deepEqual(prefs, DEFAULT_APPEARANCE);
-  assert.equal(prefs.theme, "dark");
-  assert.equal(prefs.chatText, 15);
-  assert.equal(prefs.chatCodeText, 13);
-  assert.equal(prefs.chatCodeBackground, "terminal");
-  assert.equal(prefs.sidebarZoom, APP_SIDEBAR_ZOOM_DEFAULT);
 });
 
 test("stored values use the web's keys and JSON forms", () => {
@@ -151,23 +146,30 @@ test("the factors are the settings over the sizes the app is drawn at", () => {
   assert.equal(follow.inlineCode, 1);
 });
 
-test("at the defaults a Text keeps its style as it is", () => {
+test("at the defaults a Text names the system family and keeps the rest of its style", () => {
   const style = { fontSize: 15, lineHeight: 24, fontWeight: "600" as const, color: "#fff" };
-  assert.equal(resolveTextStyle(style, { nested: false, scope: "chat" }, NEUTRAL_ENV), style);
-  assert.equal(resolveTextStyle(undefined, { nested: false, scope: "ui" }, NEUTRAL_ENV), undefined);
+  // Android measures a text with no family in its default typeface but draws it in the theme's, which a
+  // phone's own font setting changes: a named family reaches both (SYSTEM_FAMILY).
+  assert.deepEqual(resolveTextStyle(style, { nested: false, scope: "chat" }, NEUTRAL_ENV), { ...style, fontFamily: SYSTEM_FAMILY });
+  assert.deepEqual(resolveTextStyle(undefined, { nested: false, scope: "ui" }, NEUTRAL_ENV), { fontFamily: SYSTEM_FAMILY });
+  // A nested Text inherits its parent's family; a style that names one keeps it as it is.
+  const nested = { color: "#fff" };
+  assert.equal(resolveTextStyle(nested, { nested: true, scope: "chat" }, NEUTRAL_ENV), nested);
+  const named = { fontFamily: "monospace", fontSize: 14 };
+  assert.equal(resolveTextStyle(named, { nested: false, scope: "ui" }, NEUTRAL_ENV), named);
 });
 
 test("the UI scale and the scope's factor scale the size and the line height", () => {
   const env = textEnv({ ...DEFAULT_APPEARANCE, uiScale: 110, chatText: 18, sidebarZoom: 120 }, new Set());
   const style = { fontSize: 15, lineHeight: 24, color: "#fff" };
-  assert.deepEqual(resolveTextStyle(style, { nested: false, scope: "ui" }, env), { fontSize: 16.5, lineHeight: 26.4, color: "#fff" });
-  assert.deepEqual(resolveTextStyle(style, { nested: false, scope: "chat" }, env), { fontSize: 19.8, lineHeight: 31.68, color: "#fff" });
-  assert.deepEqual(resolveTextStyle(style, { nested: false, scope: "sidebar" }, env), { fontSize: 19.8, lineHeight: 31.68, color: "#fff" });
+  assert.deepEqual(resolveTextStyle(style, { nested: false, scope: "ui" }, env), { fontSize: 16.5, lineHeight: 26.4, color: "#fff", fontFamily: SYSTEM_FAMILY });
+  assert.deepEqual(resolveTextStyle(style, { nested: false, scope: "chat" }, env), { fontSize: 19.8, lineHeight: 31.68, color: "#fff", fontFamily: SYSTEM_FAMILY });
+  assert.deepEqual(resolveTextStyle(style, { nested: false, scope: "sidebar" }, env), { fontSize: 19.8, lineHeight: 31.68, color: "#fff", fontFamily: SYSTEM_FAMILY });
 });
 
 test("a Text with no size takes React Native's 14 scaled, a nested one inherits its parent's", () => {
   const env = textEnv({ ...DEFAULT_APPEARANCE, uiScale: 125 }, new Set());
-  assert.deepEqual(resolveTextStyle({ color: "#fff" }, { nested: false, scope: "ui" }, env), { color: "#fff", fontSize: 17.5 });
+  assert.deepEqual(resolveTextStyle({ color: "#fff" }, { nested: false, scope: "ui" }, env), { color: "#fff", fontSize: 17.5, fontFamily: SYSTEM_FAMILY });
   assert.deepEqual(resolveTextStyle({ color: "#fff" }, { nested: true, scope: "ui" }, env), { color: "#fff" });
   assert.deepEqual(resolveTextStyle({ fontWeight: "600" }, { nested: true, scope: "ui" }, env), { fontWeight: "600" });
 });
@@ -187,7 +189,7 @@ test("a loaded face replaces the family and the weight, by the scope's font", ()
 test("until a font's file is in, the text stays in the phone's font", () => {
   const env = textEnv({ ...DEFAULT_APPEARANCE, uiFont: "pretendard" }, new Set());
   const style = { fontSize: 14, fontWeight: "600" as const };
-  assert.equal(resolveTextStyle(style, { nested: false, scope: "ui" }, env), style);
+  assert.deepEqual(resolveTextStyle(style, { nested: false, scope: "ui" }, env), { ...style, fontFamily: SYSTEM_FAMILY });
 });
 
 test("a style that names its own family keeps it", () => {

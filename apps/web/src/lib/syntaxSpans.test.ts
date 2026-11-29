@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { highlightSyntax } from "./syntaxHighlight.ts";
-import { syntaxLanguageForPath } from "./syntaxLanguages.ts";
 import { encodeSpans, lineStartOffsets, lineTokens, PLAIN_ROLE, tokensInRange } from "./syntaxSpans.ts";
 import { splitSyntaxLines, type SyntaxToken } from "./syntaxTokens.ts";
 
@@ -24,14 +23,6 @@ const TS = [
   "",
   "function f() { return 'x'; }",
 ].join("\n");
-
-test("file extensions pick the grammar, unknown ones stay plain", () => {
-  assert.equal(syntaxLanguageForPath("/w/apps/web/src/App.tsx"), "typescript");
-  assert.equal(syntaxLanguageForPath("/w/scripts/run.sh"), "bash");
-  assert.equal(syntaxLanguageForPath("/w/Dockerfile"), "dockerfile");
-  assert.equal(syntaxLanguageForPath("/w/data.bin"), null);
-  assert.equal(syntaxLanguageForPath("/w/LICENSE"), null);
-});
 
 test("lineStartOffsets gives each line's start and an end sentinel", () => {
   assert.deepEqual([...lineStartOffsets("ab\n\ncd")], [0, 3, 4, 7]);

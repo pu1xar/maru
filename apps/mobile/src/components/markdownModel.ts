@@ -49,6 +49,127 @@ export function lexMarkdown(text: string): Token[] {
   return endAutolinks(markedInstance.lexer(text));
 }
 
+// ---- <details> (web MarkdownDetails) ----
+
+/** A `<details>` block: marked reads it as html tokens around the markdown between them, so the three become one. */
+export interface DetailsToken {
+  type: "details";
+  raw: string;
+  /** The `<summary>` words, empty when it has none (the web then says "Details"). */
+  summary: string;
+  open: boolean;
+  tokens: Token[];
+}
+
+const DETAILS_OPEN = /^\s*<details(\s[^>]*)?>/i;
+const DETAILS_CLOSE = /<\/details\s*>/i;
+
+const htmlOf = (t: Token): string => (t.type === "html" ? String((t as Tokens.HTML).raw) : "");
+const countOf = (re: RegExp, text: string): number => (text.match(new RegExp(re.source, "gi")) ?? []).length;
+const lexedBlocks = (text: string): Token[] => (text.trim() ? lexMarkdown(text.trim()) : []);
+
+/** Every `<details>` in `tokens` (and in what it holds) as one block token; an unclosed one runs to the end, as a browser reads it. */
+export function groupDetails(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const t = tokens[i]!;
+    const opening = DETAILS_OPEN.exec(htmlOf(t));
+    if (!opening) {
+      out.push(t);
+      i++;
+      continue;
+    }
+    let head = htmlOf(t).slice(opening[0].length);
+    const summaryTag = /<summary[^>]*>([\s\S]*?)<\/summary\s*>/i.exec(head);
+    const summary = summaryTag ? decodeEntities(summaryTag[1]!.replace(/<[^>]+>/g, "")).trim() : "";
+    if (summaryTag) head = head.replace(summaryTag[0], "");
+    let inner: Token[] = [];
+    let rest: Token[] = [];
+    let end = i;
+    const headClose = head.search(DETAILS_CLOSE);
+    if (headClose >= 0) {
+      // The whole block sits in one html token.
+      inner = lexedBlocks(head.slice(0, headClose));
+      rest = lexedBlocks(head.slice(headClose).replace(DETAILS_CLOSE, ""));
+    } else {
+      inner = lexedBlocks(head);
+      let depth = 1;
+      end = tokens.length;
+      for (let j = i + 1; j < tokens.length; j++) {
+        const next = tokens[j]!;
+        const html = htmlOf(next);
+        depth += countOf(/<details[\s>]/, html) - countOf(DETAILS_CLOSE, html);
+        if (html && depth <= 0) {
+          const at = html.search(DETAILS_CLOSE);
+          inner.push(...lexedBlocks(html.slice(0, at)));
+          rest = lexedBlocks(html.slice(at).replace(DETAILS_CLOSE, ""));
+          end = j;
+          break;
+        }
+        inner.push(next);
+      }
+    }
+    const block: DetailsToken = {
+      type: "details",
+      raw: tokens.slice(i, Math.min(end + 1, tokens.length)).map((x) => x.raw).join(""),
+      summary,
+      open: /\sopen(\s|=|$)/i.test(opening[1] ?? ""),
+      tokens: groupDetails(inner),
+    };
+    out.push(block as unknown as Token, ...groupDetails(rest));
+    i = end + 1;
+  }
+  return out;
+}
+
+// ---- remote pictures and table copies ----
+
+/** A picture the web loads straight from its address (web MarkdownImage: http, https, data, blob and protocol-relative sources). */
+export function isDirectImageSource(src: string): boolean {
+  return /^(?:https?:|data:|blob:|\/\/)/i.test(src);
+}
+
+/** The pictures in inline tokens that load from an address: the source (protocol-relative ones as https) and the alt text. */
+export function remoteImages(tokens: Token[]): Array<{ src: string; alt: string }> {
+  const found: Array<{ src: string; alt: string }> = [];
+  const walk = (list: Token[]) => {
+    for (const t of list) {
+      if (t.type === "image") {
+        const image = t as Tokens.Image;
+        if (isDirectImageSource(image.href)) found.push({ src: image.href.startsWith("//") ? `https:${image.href}` : image.href, alt: image.text });
+      } else if ("tokens" in t && Array.isArray(t.tokens)) walk(t.tokens as Token[]);
+    }
+  };
+  walk(tokens);
+  return found;
+}
+
+/** The words of inline tokens, marks removed. */
+export function inlinePlainText(tokens: Token[]): string {
+  return tokens
+    .map((t) => ("tokens" in t && Array.isArray(t.tokens) ? inlinePlainText(t.tokens as Token[]) : t.type === "br" ? " " : "text" in t ? decodeEntities(String(t.text)) : ""))
+    .join("");
+}
+
+/** A table as GitHub markdown: the header, the alignment row, then the rows (web serializeTableElementToMarkdown). */
+export function tableAsMarkdown(table: Tokens.Table): string {
+  const cellText = (c: Tokens.TableCell | undefined) => (c ? c.text.replace(/\n+/g, " ").trim().replaceAll("|", "\\|") : "");
+  const line = (cells: Tokens.TableCell[]) => `| ${table.header.map((_, i) => cellText(cells[i])).join(" | ")} |`;
+  const marks = table.header.map((_, i) => (table.align[i] === "center" ? ":---:" : table.align[i] === "right" ? "---:" : "---"));
+  return [line(table.header), `| ${marks.join(" | ")} |`, ...table.rows.map(line)].join("\n");
+}
+
+/** A table as CSV: a cell's words, quoted when they hold a comma, a quote or a line break (web serializeTableElementToCsv). */
+export function tableAsCsv(table: Tokens.Table): string {
+  const csv = (c: Tokens.TableCell | undefined) => {
+    const text = (c ? inlinePlainText(c.tokens) : "").replace(/\s+/g, " ").trim();
+    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  const line = (cells: Tokens.TableCell[]) => table.header.map((_, i) => csv(cells[i])).join(",");
+  return [line(table.header), ...table.rows.map(line)].join("\n");
+}
+
 /** A token that may carry nested tokens (inline children, list items, table cells). */
 type Nested = Token & { tokens?: Token[]; items?: Token[]; header?: Tokens.TableCell[]; rows?: Tokens.TableCell[][] };
 
@@ -319,6 +440,9 @@ export function markdownLeafStarts(tokens: Token[], query: string): LeafStarts {
       }
       case "hr":
         return;
+      case "details":
+        blocks((t as unknown as DetailsToken).tokens);
+        return;
       case "text": {
         const tt = t as Tokens.Text;
         if (tt.tokens) inline(tt.tokens);
@@ -343,6 +467,8 @@ export function markdownLeafStarts(tokens: Token[], query: string): LeafStarts {
 export const TABLE_CELL_MAX = 384;
 /** Space inside a cell on each side (web padding 0.75rem); the outer columns are flush with the prose. */
 export const TABLE_CELL_PAD = 12;
+/** A column whose longest content is at most this many em keeps it on one line. */
+export const SHORT_COLUMN_EM = 8;
 
 const isWide = (ch: string): boolean => (ch.codePointAt(0) ?? 0) >= 0x1100;
 
@@ -351,12 +477,22 @@ function emOf(ch: string): number {
   return isWide(ch) ? 1 : 0.6;
 }
 
-/** A browser breaks between CJK characters, so each is its own piece; a run of others (a word) is one. */
+/** Hangul syllables and jamo: a Korean word (eojeol) is kept whole when a column's minimum is measured. */
+const isHangul = (ch: string): boolean => {
+  const c = ch.codePointAt(0) ?? 0;
+  return (c >= 0xac00 && c <= 0xd7a3) || (c >= 0x1100 && c <= 0x11ff) || (c >= 0x3130 && c <= 0x318f);
+};
+
+/**
+ * The unbreakable pieces of a word, for a column's minimum. Chinese and Japanese characters each stand
+ * alone (a browser breaks between them); a Korean word is one piece, as `word-break: keep-all` keeps it
+ * (user report 2026-11-25: "로그인 계정이 필요" was given a one-character column); a run of others is one.
+ */
 function pieces(word: string): number[] {
   const out: number[] = [];
   let run = 0;
   for (const ch of word) {
-    if (isWide(ch)) {
+    if (isWide(ch) && !isHangul(ch)) {
       if (run > 0) out.push(run);
       run = 0;
       out.push(1);
@@ -364,6 +500,17 @@ function pieces(word: string): number[] {
   }
   if (run > 0) out.push(run);
   return out;
+}
+
+/**
+ * A code span's minimum in a table cell, in em: its widest character. The web lets inline code in a cell
+ * break anywhere (index.css `:is(th, td) code { overflow-wrap: anywhere }`), and the app's line
+ * breaking wraps a code run that does not fit, so a path never holds its column at the cap.
+ */
+export function codeMinEm(text: string): number {
+  let widest = 0;
+  for (const ch of text) widest = Math.max(widest, emOf(ch));
+  return widest;
 }
 
 type CellPart = [text: string, code: boolean];
@@ -403,7 +550,8 @@ export function cellExtent(tokens: Token[], fontSize: number): { min: number; ma
         let em = 0;
         for (const ch of text) em += emOf(ch);
         width += em * fontSize + boxSpace;
-        min = Math.max(min, em * fontSize + boxSpace);
+        // A path wraps where its column ends (web overflow-wrap: anywhere), so it does not set the minimum.
+        min = Math.max(min, codeMinEm(text) * fontSize + boxSpace);
         continue;
       }
       // Words split at whitespace; a gap between words is one space (0.3 em).
@@ -447,6 +595,8 @@ export function tableColumnWidths(table: Tokens.Table, fontSize: number, availab
     }
   }
   for (let i = 0; i < count; i++) maxs[i] = Math.max(maxs[i]!, mins[i]!);
+  // A short column (a score, a name, a two-word label) is not wrapped: its minimum is its whole content.
+  for (let i = 0; i < count; i++) if (maxs[i]! <= SHORT_COLUMN_EM * fontSize + 2 * TABLE_CELL_PAD) mins[i] = maxs[i]!;
   const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
   const minSum = sum(mins);
   const maxSum = sum(maxs);

@@ -8,8 +8,8 @@ import type { Pairing } from "./api.ts";
 const user = (over: Record<string, unknown> = {}) => ({ type: "user_message", providerTurnId: "t7", nativeItemRef: { nativeId: "u-9" }, ...over }) as never;
 
 test("the menu lists copy (when there is text), rewind and fork; fork waits while one runs", () => {
-  assert.deepEqual(menuItems({ hasText: true, forking: false }).map((i) => [i.action, i.label, i.disabled]), [
-    ["copy", "Copy message", null], ["rewind", "Rewind to here", null], ["fork", "Fork from here", null],
+  assert.deepEqual(menuItems({ hasText: true, forking: false }).map((i) => [i.action, i.disabled]), [
+    ["copy", null], ["rewind", null], ["fork", null],
   ]);
   assert.deepEqual(menuItems({ hasText: false, forking: true }).map((i) => [i.action, i.disabled]), [["rewind", null], ["fork", "Forking"]]);
 });

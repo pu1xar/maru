@@ -39,9 +39,9 @@ export function hitKey(hit: SearchHit, index: number): string {
   return `${hit.key}:${hit.itemId ?? hit.at ?? ""}:${index}`;
 }
 
-/** "User" or "Answer": who wrote the text a hit points at. */
+/** "You" or "Assistant": who wrote the text a hit points at (the web's HitRow). */
 export function hitRoleLabel(role: SearchHit["role"]): string {
-  return role === "user" ? "User" : "Answer";
+  return role === "user" ? "You" : "Assistant";
 }
 
 /** How many hits the next "Show more" brings at most, or 0 when the list holds them all. */

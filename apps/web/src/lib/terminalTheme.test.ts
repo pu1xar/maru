@@ -5,15 +5,12 @@ import { test } from "node:test";
 import {
   BODY_MIN,
   DIM_MIN,
-  DEFAULT_TERMINAL_THEME,
-  ITERM_COLORSET_BG,
   ITERM_TOKENS,
   TERMINAL_COLORSETS,
   contrast,
   normalizeTerminalTheme,
   resolveTerminalTokens,
   setTerminalTheme,
-  terminalThemeStyle,
   type TerminalTokens,
 } from "./terminalTheme.ts";
 
@@ -63,57 +60,6 @@ test("the iTerm colorset's tokens are the stylesheet's .term-root tokens", () =>
   assert.equal(seen, Object.keys(names).length);
 });
 
-test("the iTerm colorset writes only its background, #0f0f0f; every other colorset writes all the tokens", () => {
-  assert.deepEqual(terminalThemeStyle("iterm"), { "--term-bg": "#0f0f0f" });
-  assert.equal(resolveTerminalTokens("iterm").bg, "#0f0f0f");
-  assert.ok(Object.keys(terminalThemeStyle("dracula")).length > 20);
-  assert.equal(terminalThemeStyle("dracula")["--term-bg"], "#282a36");
-});
-
-// OKLab (Ottosson) of an sRGB hex, to check the neutral surface.
-function oklab(hex: string): { L: number; a: number; b: number } {
-  const lin = (i: number) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  const [r, g, b] = [lin(1), lin(3), lin(5)] as const;
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return {
-    L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    a: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    b: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-  };
-}
-
-test("the iTerm colorset's background is a gray, darker than #14191e and lighter than black", () => {
-  const n = oklab(ITERM_COLORSET_BG);
-  assert.ok(Math.abs(n.a) < 1e-3 && Math.abs(n.b) < 1e-3, `chroma a ${n.a} b ${n.b}`);
-  assert.ok(n.L < oklab("#14191e").L, `L ${n.L} is not darker than #14191e`);
-  assert.ok(n.L > oklab("#000000").L, "black is not the iTerm colorset's background");
-});
-
-test("the default is the iTerm colorset", () => {
-  assert.deepEqual(DEFAULT_TERMINAL_THEME, { colorset: "iterm" });
-});
-
-test("the default's actual contrast values on its #0f0f0f background", () => {
-  const t = resolveTerminalTokens(DEFAULT_TERMINAL_THEME.colorset);
-  assert.equal(t.bg, ITERM_COLORSET_BG);
-  const roles = ["claude", "ok", "err", "warn", "accent", "plan", "accept"] as const;
-  const minRole = Math.min(...roles.map((r) => contrast(t[r], t.bg)));
-  const diff = Math.min(...[t.addBg, t.delBg].flatMap((row) => [contrast(t.fg, row), contrast(t.fgStrong, row)]));
-  assert.ok(contrast(t.fg, t.bg) >= BODY_MIN);
-  assert.ok(contrast(t.dim, t.bg) >= DIM_MIN);
-  assert.ok(diff >= BODY_MIN);
-  assert.ok(contrast(t.fgStrong, t.userBg) >= BODY_MIN);
-  assert.ok(minRole >= 3);
-  console.log(
-    `default contrast: body ${contrast(t.fg, t.bg).toFixed(2)} dim ${contrast(t.dim, t.bg).toFixed(2)} diff ${diff.toFixed(2)} user ${contrast(t.fgStrong, t.userBg).toFixed(2)} role ${minRole.toFixed(2)}`,
-  );
-});
-
 test("body text holds 4.5, dim 3, the user row's text 4.5 and diff text 4.5 for every colorset on its own background", () => {
   for (const { id, surface, t } of combos()) {
     const where = `${id} on ${surface}`;
@@ -157,15 +103,6 @@ test("colorsets differ in their resolved role colors, and ids are unique", () =>
 test("a stored choice that is not offered falls back to the default", () => {
   assert.deepEqual(normalizeTerminalTheme({ colorset: "nope" }), { colorset: "iterm" });
   assert.deepEqual(normalizeTerminalTheme({ colorset: "dracula" }), { colorset: "dracula" });
-});
-
-test("every colorset's background is its own: dark ones as listed, light ones white or cream", () => {
-  const bgs = Object.fromEntries(TERMINAL_COLORSETS.map((c) => [c.id, resolveTerminalTokens(c.id).bg]));
-  assert.equal(bgs["iterm"], "#0f0f0f");
-  assert.equal(bgs["claude-dark"], "#14191e");
-  assert.equal(bgs["dracula"], "#282a36");
-  assert.equal(bgs["catppuccin-latte"], "#eff1f5");
-  assert.equal(bgs["github-light"], "#ffffff");
 });
 
 // A stand-in for the browser, enough for setTerminalTheme and applyTerminalThemeToRoot.

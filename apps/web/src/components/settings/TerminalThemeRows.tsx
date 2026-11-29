@@ -2,7 +2,7 @@
 // One select like iTerm's Color Presets popup: the closed control shows the chosen name, the open
 // list shows every name with a small swatch of that set's role colors on its own background. The
 // choice applies to the terminal mode at once, and the preview under the row shows every role.
-import type { CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 
 import {
   DEFAULT_TERMINAL_THEME,
@@ -38,10 +38,11 @@ function Swatch(props: { colorsetId: string }) {
 export function TerminalThemeRows() {
   const theme = useTerminalTheme();
   const set = colorsetById(theme.colorset);
+  const descriptionId = useId();
   return (
     <SettingsRow
       title="Terminal color set"
-      description={`${set.label}: ${set.hint}`}
+      description={<span id={descriptionId}>{`${set.label}: ${set.hint}`}</span>}
       resetAction={
         theme.colorset !== DEFAULT_TERMINAL_THEME.colorset ? (
           <SettingResetButton label="Terminal color set" onClick={() => setTerminalTheme({ colorset: DEFAULT_TERMINAL_THEME.colorset })} />
@@ -54,12 +55,12 @@ export function TerminalThemeRows() {
             if (typeof next === "string" && TERMINAL_COLORSETS.some((c) => c.id === next)) setTerminalTheme({ colorset: next });
           }}
         >
-          <SelectTrigger size="sm" className="w-56 shrink-0" aria-label="Terminal color set">
+          <SelectTrigger size="sm" className="w-56 shrink-0" aria-label="Terminal color set" aria-describedby={descriptionId}>
             <SelectValue>{set.label}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {TERMINAL_COLORSETS.map((c) => (
-              <SelectItem hideIndicator key={c.id} value={c.id} title={c.hint}>
+              <SelectItem key={c.id} value={c.id} title={c.hint}>
                 <span className="flex items-center justify-between gap-3">
                   <span className="min-w-0 truncate">{c.label}</span>
                   <Swatch colorsetId={c.id} />
@@ -91,7 +92,7 @@ function ThemePreview() {
           role="img"
           aria-label="Terminal color preview"
           data-testid="term-theme-preview"
-          className="term-root dark flex-none overflow-x-auto rounded-lg border border-border px-3 py-2 whitespace-pre"
+          className="term-root dark flex-none rounded-lg border border-border px-3 py-2 whitespace-pre-wrap [overflow-wrap:anywhere]"
           style={style}
         >
           <div className="term-user">

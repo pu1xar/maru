@@ -10,6 +10,7 @@ import {
   metaOwner,
   moveTargets,
   movedKey,
+  rehomeDescription,
   relocateAction,
   retryWhileHeld,
   shouldFollowMove,
@@ -214,4 +215,15 @@ test("only this server's own hold is waited out; other refusals end the change",
 test("a folder's last name", () => {
   assert.equal(folderName("/Users/me/projects/"), "projects");
   assert.equal(folderName("/"), "/");
+});
+
+test("the folder toast text the web and the phone share", () => {
+  assert.equal(
+    rehomeDescription({ cwd: "/tmp/x", cwdRewritten: 1, subtreesLeft: [] } as never),
+    "/tmp/x, 1 cwd line rewritten",
+  );
+  assert.equal(
+    rehomeDescription({ cwd: "/tmp/x", cwdRewritten: 3, subtreesLeft: ["a", "b"] } as never),
+    "/tmp/x, 3 cwd lines rewritten, 2 subfolders left",
+  );
 });

@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { SHELL_SOCKET_PATH, isInlineImagePath, isShellId, type DeviceKind } from "@maru/shared";
+import { SHELL_SOCKET_PATH, isShellId, type DeviceKind } from "@maru/shared";
 
 /** Web API reads a phone may make, passed to the web server's own handlers. */
 const ANDROID_GETS = new Set(["/api/sessions", "/api/projects", "/api/accounts", "/api/accounts/status", "/api/usage", "/api/search"]);
@@ -17,13 +17,43 @@ const ANDROID_MESSAGE_ROUTES = new Set([
 ]);
 
 /**
- * The sidebar's two writes: folding or unfolding a folder (`SetGroupFolded`, DESIGN.md 6v) and
- * setting the order of the Groups (`POST /api/projects/order`, `{ ids }`, DESIGN.md 6w). The folds
- * and the order are each one list the server keeps for every client, and the drawer reads and
- * changes the same lists, so a folder folded or moved on the web is so on the phone. Creating,
- * renaming and deleting a Group stay closed to the phone.
+ * The composer's three reads (DESIGN.md 6m), by method and exact path: the `/` menu's commands, the
+ * model picker's model list (with the effort levels, output styles and the 1M rows) and the MCP
+ * picker's server list. Each takes a session key the token's /ws already drives and answers a
+ * list of names and descriptions (a command's text, never a file's content), with the web's own
+ * checks. The picks go back over /ws as `thread.configure`, which a phone token already sends.
  */
-const ANDROID_SIDEBAR_ROUTES = new Set(["PUT /api/group-fold", "POST /api/projects/order"]);
+const ANDROID_COMPOSER_ROUTES = new Set(["GET /api/session-commands", "GET /api/session-models", "GET /api/session-mcp"]);
+
+/**
+ * The sidebar's writes: folding or unfolding a folder (`SetGroupFolded`, DESIGN.md 6v), the order
+ * of the Groups (`POST /api/projects/order`, `{ ids }`, 6w), and the session and Group menus (6za):
+ * creating, renaming and deleting a Group (`POST /api/projects`, `PATCH` and `DELETE`
+ * `/api/projects/<id>`), a session's pin, archive, Group and place (`PUT /api/session-pin`, `-pins`,
+ * `-archive`, `-archive-order`, `-project`, `-order`), and the delete preview (`POST /api/session-delete/preview`, a read
+ * of what a delete would do). The lists these write are ones the server keeps for every client, and
+ * the drawer reads and changes the same lists, so a change made on the web shows on the phone. None of
+ * them touches a file: they edit maru's own list (projects.ts), and the session delete and file moves
+ * they sit beside were already open to a paired phone (ANDROID_MANAGE_ROUTES).
+ */
+const ANDROID_SIDEBAR_ROUTES = new Set([
+  "PUT /api/group-fold",
+  "POST /api/projects/order",
+  "POST /api/projects",
+  "PUT /api/session-pin",
+  "PUT /api/session-pins",
+  "PUT /api/session-archive",
+  "PUT /api/session-archive-order",
+  "PUT /api/session-project",
+  "PUT /api/session-order",
+  "POST /api/session-delete/preview",
+]);
+
+/** `PATCH` and `DELETE /api/projects/<id>`: one id segment, never `order` (that one is a POST of its own). */
+function androidProjectRoute(method: string, pathname: string): boolean {
+  if (method !== "PATCH" && method !== "DELETE") return false;
+  return /^\/api\/projects\/[^/]+$/.test(pathname) && pathname !== "/api/projects/order";
+}
 
 /**
  * The app's session management (DESIGN.md 2d, 6g), by method and exact path: the web's 세션 관리
@@ -68,23 +98,22 @@ function androidShellRoute(method: string, pathname: string): boolean {
 }
 
 /**
- * The file reads a phone has (DESIGN.md 2d, 6e), both pictures:
- *   `GET /api/file/raw?path=` for a picture the app shows under a file path in a message (bitmap and
- *   SVG extensions, `isInlineImagePath`, no `:line` suffix since the app never sends one). Any
- *   folder is readable, as on the web, but other file types, the text view (`/api/file`) and
- *   folder listings (`/api/file/tree`) stay closed to a phone.
+ * The file reads a phone has (DESIGN.md 2d, 6e): the three the web's Files panel makes and the
+ * transcript picture, each by method and exact path, GET only.
+ *   `GET /api/file?path=` the text view of a file (pages, media, binary and folder answers),
+ *   `GET /api/file/raw?path=` the bytes of a file of any type (a picture, a document's picture, the
+ *   download) and `GET /api/file/tree?root=&dir=` one folder's listing. Any folder is readable, as on
+ *   the web (user decision 2026-11-24: the phone gets the file access the web has).
  *   `GET /api/file/blob` for the picture a tool result carries inline in a transcript line (the
  *   preview under a Read of an image file). The route answers only a decoded bitmap from an image
  *   block of a Claude `.jsonl` transcript (transcriptBlob.ts), never other bytes.
- * The request then takes the web's own checks (`fileFetchAllowed`, `nosniff`,
- * `Cross-Origin-Resource-Policy`, the SVG sandbox).
+ * HEAD and every write stay closed. The request then takes the web's own checks (`fileFetchAllowed`,
+ * `nosniff`, `Cross-Origin-Resource-Policy`, the SVG sandbox), which this table leaves as they are.
  */
-function androidPictureRead(method: string, pathname: string, query: URLSearchParams | undefined): boolean {
-  if (method !== "GET") return false;
-  if (pathname === "/api/file/blob") return true;
-  if (pathname !== "/api/file/raw") return false;
-  const file = query?.get("path") ?? "";
-  return isInlineImagePath(file) && !/:\d+(?::\d+|-\d+)?$/.test(file);
+const ANDROID_FILE_READS = new Set(["/api/file", "/api/file/raw", "/api/file/tree", "/api/file/blob"]);
+
+function androidFileRead(method: string, pathname: string): boolean {
+  return method === "GET" && ANDROID_FILE_READS.has(pathname);
 }
 
 /**
@@ -94,21 +123,25 @@ function androidPictureRead(method: string, pathname: string, query: URLSearchPa
  *            conversation, 6u), the message menu's rewind and fork routes, and
  *            PUT /api/group-fold (the drawer's folders fold and unfold, 6v),
  *            POST /api/projects/order (a long press on a Group moves it up or down, 6w), and
+ *            the composer's command, model and MCP lists (ANDROID_COMPOSER_ROUTES, 6m), and
  *            the session management's routes (ANDROID_MANAGE_ROUTES), and
  *            POST /api/attachments (a picture or file to send with a message; the upload is stored with
  *            the phone's device id and only that phone may send it, DESIGN.md 6n), and
- *            GET /api/file/raw for a picture path and GET /api/file/blob (androidPictureRead), and
+ *            the Files panel's reads, GET /api/file, /api/file/raw, /api/file/tree and /api/file/blob
+ *            (androidFileRead, 6e): the phone already drives sessions that run with every permission
+ *            (send, interrupt), so reading files adds no reach it lacks, and the user chose it
+ *            (2026-11-24), and
  *            the shell terminals' list, create and end routes (androidShellRoute, 6s)
  *   desktop  everything the web listener serves (pages, assets, /api, /healthz) except device
  *            management: listing devices, opening a pairing code, removing a device. Those stay
  *            behind the web sign-in, so a desktop token cannot mint another token or keep one alive
  *            against the web's 끊기
  */
-export function webRouteAllowed(kind: DeviceKind, method: string, pathname: string, query?: URLSearchParams): boolean {
+export function webRouteAllowed(kind: DeviceKind, method: string, pathname: string, _query?: URLSearchParams): boolean {
   if (kind === "android") {
     return (method === "GET" && ANDROID_GETS.has(pathname)) ||
-      androidPictureRead(method, pathname, query) || ANDROID_MESSAGE_ROUTES.has(`${method} ${pathname}`) || ANDROID_SIDEBAR_ROUTES.has(`${method} ${pathname}`) ||
-      ANDROID_MANAGE_ROUTES.has(`${method} ${pathname}`) || androidShellRoute(method, pathname) || (method === "POST" && pathname === "/api/attachments");
+      androidFileRead(method, pathname) || ANDROID_MESSAGE_ROUTES.has(`${method} ${pathname}`) || ANDROID_SIDEBAR_ROUTES.has(`${method} ${pathname}`) || androidProjectRoute(method, pathname) ||
+      ANDROID_COMPOSER_ROUTES.has(`${method} ${pathname}`) || ANDROID_MANAGE_ROUTES.has(`${method} ${pathname}`) || androidShellRoute(method, pathname) || (method === "POST" && pathname === "/api/attachments");
   }
   return !(pathname === "/api/devices" || pathname.startsWith("/api/devices/"));
 }

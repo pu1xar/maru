@@ -25,6 +25,7 @@ import {
   recentCwds,
   sameDropSpot,
   sameFolderSpot,
+  archiveSessionKeys,
   type DropTarget,
   type DropZone,
   type SessionFilter,
@@ -315,7 +316,7 @@ test("cwd suggestions are distinct top-level cwds, most recent first", () => {
 
 const shapeAll = (groups: ReturnType<typeof groupByProject>) => groups.map((g) => [g.key, g.sessions.map((s) => s.id)]);
 
-test("보관함 is the last folder, holds archived sessions only, newest archived first, and is there empty without a filter", () => {
+test("보관함 is the last folder, holds archived sessions only, in its own order (archive time without one), and is there empty without a filter", () => {
   const projects = [project("a", 0)];
   const sessions = [
     session("a1", { projectId: "a", position: 0 }),
@@ -359,7 +360,56 @@ test("보관함 starts folded, a search opens it, and its fold entry is the oppo
   assert.equal(foldKeyOf(group), "project:a");
 });
 
-test("a drag into 보관함 archives, a drag out places or pins, and 보관함 draws no row line", () => {
+test("보관함 orders by archivePosition, smaller first, falling back to the newest archived first", () => {
+  const sessions = [
+    session("a", { archivedAt: 100, archivePosition: 5 }),
+    session("b", { archivedAt: 300, archivePosition: 7 }),
+    session("c", { archivedAt: 200, archivePosition: -1 }),
+    session("d", { archivedAt: 400 }),
+    session("e", { archivedAt: 150 }),
+  ];
+  const archive = groupByProject(sessions, [], NO_FILTER).at(-1)!;
+  assert.deepEqual(archive.sessions.map((s) => s.id), ["d", "e", "c", "a", "b"]);
+  assert.deepEqual(archiveSessionKeys([...sessions, session("g", { projectId: null }), session("t", { archivedAt: 1, parentKey: "claude:a:x" })]), [
+    "claude:d", "claude:e", "claude:c", "claude:a", "claude:b",
+  ]);
+});
+
+test("a drag inside 보관함 shows the row line and plans the whole archive order; from a Group a row between rows archives in place", () => {
+  const projects = [project("a", 0)];
+  const sessions = [
+    session("a1", { projectId: "a", position: 0 }),
+    session("p1", { archivedAt: 3, archivePosition: 0 }),
+    session("p2", { archivedAt: 2, archivePosition: 1 }),
+    session("p3", { archivedAt: 1, archivePosition: 2 }),
+  ];
+  const zone = { groupKey: ARCHIVE_GROUP_KEY, pinned: false, projectId: null, archive: true } as const;
+  const zoneRect = { top: 0, height: 36 };
+  const spotOver = (sessionKey: string, draggedTop: number, moving: { sessionKey: string; fromGroup: string }) =>
+    dropSpotOf({ zone: { ...zone, sessionKey }, zoneRect, draggedRect: { top: draggedTop, height: 36 }, moving });
+  const inside = { sessionKey: "claude:a:p3", fromGroup: ARCHIVE_GROUP_KEY };
+  const above = spotOver("claude:a:p1", -20, inside);
+  assert.deepEqual(above?.row, { sessionKey: "claude:a:p1", edge: "before" });
+  assert.equal(dropLineAt(above, ARCHIVE_GROUP_KEY, "claude:a:p1"), "before");
+  const plan = (moving: string, fromGroup: string, spot: ReturnType<typeof dropSpotOf>) =>
+    spot && planDrop({ sessions, projects, moving, fromGroup, target: dropTargetOf(spot) });
+  assert.deepEqual(plan("claude:p3", ARCHIVE_GROUP_KEY, above), { kind: "archiveOrder", keys: ["claude:p3", "claude:p1", "claude:p2"] });
+  const below = spotOver("claude:a:p2", 30, { sessionKey: "claude:a:p1", fromGroup: ARCHIVE_GROUP_KEY });
+  assert.deepEqual(plan("claude:p1", ARCHIVE_GROUP_KEY, below), { kind: "archiveOrder", keys: ["claude:p2", "claude:p1", "claude:p3"] });
+  // Next to the place it already has: nothing to write. On itself: no spot.
+  assert.equal(plan("claude:p1", ARCHIVE_GROUP_KEY, spotOver("claude:a:p2", -20, { sessionKey: "claude:a:p1", fromGroup: ARCHIVE_GROUP_KEY })), null);
+  assert.equal(spotOver("claude:a:p1", 0, { sessionKey: "claude:a:p1", fromGroup: ARCHIVE_GROUP_KEY }), null);
+  // A header drop inside 보관함 changes nothing.
+  assert.equal(dropSpotOf({ zone, zoneRect, draggedRect: null, moving: inside }), null);
+  // A Group row let go between archived rows is archived there, and the listed keys carry the archive order.
+  const fromGroup = { sessionKey: "claude:a:a1", fromGroup: projectGroupKey("a") };
+  const mid = spotOver("claude:a:p2", -20, fromGroup);
+  assert.deepEqual(plan("claude:a1", projectGroupKey("a"), mid), { kind: "archiveOrder", keys: ["claude:p1", "claude:a1", "claude:p2", "claude:p3"] });
+  // A drop on a row that is not in 보관함's order: nothing.
+  assert.equal(planDrop({ sessions, projects, moving: "claude:a1", fromGroup: projectGroupKey("a"), target: { ...dropTargetOf(mid!), row: { key: "claude:gone", edge: "before" } } }), null);
+});
+
+test("a drag into 보관함 archives, a drag out places or pins", () => {
   const projects = [project("a", 0)];
   const sessions = [
     session("a1", { projectId: "a", position: 0 }),
@@ -372,12 +422,9 @@ test("a drag into 보관함 archives, a drag out places or pins, and 보관함 d
   const moving = { sessionKey: "claude:a:a1", fromGroup: projectGroupKey("a") };
   const over = (z: Parameters<typeof dropSpotOf>[0]["zone"], fromGroup = moving.fromGroup, sessionKey = moving.sessionKey) =>
     dropSpotOf({ zone: z, zoneRect: row, draggedRect: { top: 30, height: 36 }, moving: { sessionKey, fromGroup } });
-  // On the header, and on a row of 보관함: the folder, no line between rows.
+  // On the header: the folder, which archives the session on top.
   const onHeader = over(zone);
   assert.deepEqual(onHeader, zone);
-  const onRow = over({ ...zone, sessionKey: "claude:a:z" });
-  assert.deepEqual(onRow, zone);
-  assert.equal(dropLineAt(onRow, ARCHIVE_GROUP_KEY, "claude:a:z"), null);
   const plan = (fromGroup: string, spot: ReturnType<typeof dropSpotOf>, moving = "claude:a1") =>
     spot && planDrop({ sessions, projects, moving, fromGroup, target: dropTargetOf(spot) });
   assert.deepEqual(plan(projectGroupKey("a"), onHeader), { kind: "archive", key: "claude:a1" });

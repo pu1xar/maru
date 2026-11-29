@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import type {
-  AccountInfo, ArchiveSession, AssignSession, ChooseSession, ClientMessage, CreateProject, ImportGroupFolds, SetGroupFolded, ListSessionsResponse, PinSession, PinSessions,
+  AccountInfo, ArchiveOrder, ArchiveSession, AssignSession, ChooseSession, ClientMessage, CreateProject, ImportGroupFolds, SetGroupFolded, ListSessionsResponse, PinSession, PinSessions,
   PlaceSessions, RenameSession, ServerMessage, SessionCandidates, SessionMcpResponse, UpdateProject, UploadedAttachment,
 } from "@maru/shared";
 import type { VisibleIndex } from "../index/visible.ts";
@@ -329,6 +329,11 @@ export function createServer(opts: ServerOptions): http.Server & { broadcast(msg
       projects.archive(body.provider, body.id, body.archived);
       return sendJson(res, 200, { ok: true });
     }
+    if (m === "PUT" && p === "/api/session-archive-order") {
+      const body = (await readJson(req)) as ArchiveOrder;
+      projects.orderArchive(body.keys);
+      return sendJson(res, 200, { ok: true });
+    }
     if (m === "PUT" && p === "/api/session-project") {
       const body = (await readJson(req)) as AssignSession;
       projects.assign(body.provider, body.id, body.projectId ?? null);
@@ -511,6 +516,7 @@ export function createServer(opts: ServerOptions): http.Server & { broadcast(msg
         threads
           .subscribe(threadId, entry.listener, {
             ...(pageSize ? { pageSize } : {}), ...(rows ? { rows } : {}), ...(rows && validHave(msg.have) ? { have: msg.have } : {}),
+            ...(rows && msg.deltas === true ? { deltas: true } : {}),
           })
           .then(
             (u) => {
@@ -562,6 +568,43 @@ export function createServer(opts: ServerOptions): http.Server & { broadcast(msg
     };
     ws.on("close", done);
     ws.on("error", done);
+  }
+
+  /**
+   * The server's side of "Send now" (DESIGN.md 4.4), for thread.sendNow and for a thread.send that
+   * asks to go now: the waiting messages of a Claude turn this server runs are sent again with
+   * priority now.
+   */
+  function sendNowFor(driver: unknown, threadId: string): ReturnType<ClaudeRuns["sendNow"]> {
+    // Codex puts a sent message into the running turn at once (turn/steer), so no message waits
+    // for a tool boundary there and there is nothing to send now.
+    if (!runs || driver !== runs) throw new DriveError("Codex sessions have no waiting messages to send now (a sent message steers the running turn at once)");
+    if (!opts.pendingSends) throw new DriveError("Send now is disabled");
+    // Only a message the CLI queues (state queued) can be taken out; one still being handed over
+    // (sending) lands in the CLI's queue as it is. Each one's content is built again from what the
+    // send stored, and a message whose upload is gone stays queued (content null).
+    const key = threadId;
+    const pending = opts.pendingSends;
+    const messages = pending.stored(key).filter((s) => s.state === "queued").map((s) => {
+      let content: UserContent | null = null;
+      try {
+        const stored = s.attachments.map((a) => {
+          if (!opts.attachments) throw new AttachmentError(404, "Attachments are disabled");
+          return opts.attachments.get(a.id);
+        });
+        content = claudeContent(s.text, stored, (a) => fs.readFileSync(a.imagePath!));
+      } catch (err) {
+        console.error(`send now: ${key} message ${s.id} cannot be sent again`, err);
+      }
+      return { id: s.id, content };
+    });
+    return runs.sendNow(key, messages, {
+      replacing: (from, to) => pending.replacing(key, from, to),
+      kept: (from) => pending.kept(key, from),
+      replaced: (from, to) => pending.replaced(key, from, to),
+      handed: (to) => pending.apply(key, { kind: "queued", id: to }),
+      lost: (to, error) => pending.apply(key, { kind: "failed", id: to, error: `Not sent again: ${error}` }),
+    });
   }
 
   async function drive(
@@ -632,6 +675,18 @@ export function createServer(opts: ServerOptions): http.Server & { broadcast(msg
           send(ws, { type: "command.result", ...(reqId ? { reqId } : {}), threadId: msg.threadId, ...result });
         } else {
           pending?.apply(msg.threadId, { kind: "queued", id: sendId });
+          // `now`: the composer's "Send now" while a turn runs. The message is sent, so a failure of
+          // the second step is an error of its own and takes nothing back into the composer.
+          if (msg.now === true && runs?.handles(msg.threadId)) {
+            unsent = {};
+            const res = await sendNowFor(driver, msg.threadId);
+            if (res.outcome !== "nothing") {
+              send(ws, {
+                type: "command.result", ...(reqId ? { reqId } : {}), threadId: msg.threadId, command: "sendNow", notice: res.notice,
+                sendNow: { outcome: res.outcome, moved: res.moved, sent: res.sent },
+              });
+            }
+          }
         }
       }
       else if (msg.type === "thread.recall") {
@@ -657,35 +712,7 @@ export function createServer(opts: ServerOptions): http.Server & { broadcast(msg
         send(ws, { type: "command.result", ...(reqId ? { reqId } : {}), threadId: msg.threadId, command: "background", notice });
       }
       else if (msg.type === "thread.sendNow") {
-        // Codex puts a sent message into the running turn at once (turn/steer), so no message waits
-        // for a tool boundary there and there is nothing to send now.
-        if (!runs || driver !== runs) throw new DriveError("Codex sessions have no waiting messages to send now (a sent message steers the running turn at once)");
-        if (!opts.pendingSends) throw new DriveError("Send now is disabled");
-        // Only a message the CLI queues (state queued) can be taken out; one still being handed over
-        // (sending) lands in the CLI's queue as it is. Each one's content is built again from what the
-        // send stored, and a message whose upload is gone stays queued (content null).
-        const key = msg.threadId;
-        const pending = opts.pendingSends;
-        const messages = pending.stored(key).filter((s) => s.state === "queued").map((s) => {
-          let content: UserContent | null = null;
-          try {
-            const stored = s.attachments.map((a) => {
-              if (!opts.attachments) throw new AttachmentError(404, "Attachments are disabled");
-              return opts.attachments.get(a.id);
-            });
-            content = claudeContent(s.text, stored, (a) => fs.readFileSync(a.imagePath!));
-          } catch (err) {
-            console.error(`send now: ${key} message ${s.id} cannot be sent again`, err);
-          }
-          return { id: s.id, content };
-        });
-        const res = await runs.sendNow(key, messages, {
-          replacing: (from, to) => pending.replacing(key, from, to),
-          kept: (from) => pending.kept(key, from),
-          replaced: (from, to) => pending.replaced(key, from, to),
-          handed: (to) => pending.apply(key, { kind: "queued", id: to }),
-          lost: (to, error) => pending.apply(key, { kind: "failed", id: to, error: `Not sent again: ${error}` }),
-        });
+        const res = await sendNowFor(driver, msg.threadId);
         send(ws, {
           type: "command.result", ...(reqId ? { reqId } : {}), threadId: msg.threadId, command: "sendNow", notice: res.notice,
           sendNow: { outcome: res.outcome, moved: res.moved, sent: res.sent },

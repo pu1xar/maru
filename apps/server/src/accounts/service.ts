@@ -10,7 +10,7 @@
 // `restartNeeded` tell the page what waits for it.
 import fs from "node:fs";
 import type http from "node:http";
-import type { AccountRow, AccountsStatus, AddAccountRequest, ProviderId, ShellInfo } from "@maru/shared";
+import type { AccountRow, AccountsStatus, AddAccountRequest, ProviderId, RunMode, ShellInfo } from "@maru/shared";
 import { defaultAccountDir } from "@maru/shared";
 import {
   ConfigEditError,
@@ -18,6 +18,7 @@ import {
   addAccountToFile,
   configFile,
   expandHome,
+  findCodexBin,
   loadUserConfig,
   removeAccountFromFile,
   resolveClaudeBin,
@@ -30,6 +31,8 @@ import {
 import { ShellError } from "../shell/service.ts";
 import { hasControlChars, TmuxError } from "../shell/tmux.ts";
 import { accountLoginStatus, type CliRunner } from "./status.ts";
+
+const CODEX_MISSING = "The Codex CLI was not found on the server's PATH. Install it on the computer that runs maru, then restart maru";
 
 export class AccountsError extends Error {
   status: number;
@@ -49,6 +52,25 @@ export interface AccountsServiceOptions {
   run?: CliRunner;
   codexBin?: string;
   log?: (line: string) => void;
+}
+
+/**
+ * How this server was started, read from the environment its supervisor leaves (pm2 sets `pm_id`
+ * and `name`; launchd sets `XPC_SERVICE_NAME` to the job's label, and a Terminal window "0" or an
+ * `application.` name; systemd sets `INVOCATION_ID`). The accounts page words its restart note by it.
+ */
+export function detectRunMode(env: NodeJS.ProcessEnv): { mode: RunMode; name: string | null } {
+  if (env.pm_id !== undefined) return { mode: "pm2", name: env.name || null };
+  if (env.INVOCATION_ID) return { mode: "systemd", name: null };
+  const xpc = env.XPC_SERVICE_NAME;
+  if (xpc && xpc !== "0" && !xpc.startsWith("application.")) return { mode: "launchd", name: xpc };
+  return { mode: "terminal", name: null };
+}
+
+/** `dir` with the home folder written `~`. */
+export function shortenHome(dir: string, home: string): string {
+  if (dir === home) return "~";
+  return home && dir.startsWith(`${home}/`) ? `~${dir.slice(home.length)}` : dir;
 }
 
 interface Row {
@@ -94,6 +116,11 @@ export class AccountsService {
 
   private codexBin(): string {
     return this.opts.codexBin ?? resolveCodexBin(this.opts.env.PATH);
+  }
+
+  /** Whether a `codex` program can run: found on the server's PATH (a path handed in by a caller counts as found). */
+  private codexAvailable(): boolean {
+    return this.opts.codexBin !== undefined || findCodexBin(this.opts.env.PATH) !== null;
   }
 
   private statusOf(r: Row, claudeBin: string): Promise<AccountRow["status"]> {
@@ -144,7 +171,8 @@ export class AccountsService {
       ...(configError ? [] : running.filter((r) => !fileRows.some((f) => same(f, r))).map((row) => ({ row, detected: false, pending: "remove" as const }))),
     ];
     const statuses = await Promise.all(rows.map((r) => this.statusOf(r.row, claudeBin)));
-    const accounts: AccountRow[] = rows.map((r, i) => ({ ...r.row, status: statuses[i]!, detected: r.detected, pending: r.pending }));
+    const accounts: AccountRow[] = rows.map((r, i) => ({ ...r.row, shortDir: shortenHome(r.row.dir, home), status: statuses[i]!, detected: r.detected, pending: r.pending }));
+    const run = detectRunMode(env);
     return {
       accounts,
       configFile: file,
@@ -157,6 +185,9 @@ export class AccountsService {
         claudeUsage !== this.opts.running.claudeUsage ||
         codexUsage !== this.opts.running.codexUsage,
       configError,
+      codexAvailable: this.codexAvailable(),
+      runMode: run.mode,
+      runName: run.name,
     };
   }
 
@@ -165,6 +196,8 @@ export class AccountsService {
     if (!req || (req.provider !== "claude" && req.provider !== "codex") || typeof req.id !== "string") {
       throw new AccountsError(400, "provider and id are required");
     }
+    // A Codex account would be signed in with whatever `codex` the login shell finds, not the one maru checked.
+    if (req.provider === "codex" && !this.codexAvailable()) throw new AccountsError(409, CODEX_MISSING);
     const given = typeof req.dir === "string" ? req.dir.trim() : "";
     const where = given || defaultAccountDir(req.provider, req.id);
     this.guard(() => addAccountToFile(env, home, req.provider!, req.id!, where));
@@ -213,6 +246,7 @@ export class AccountsService {
     const provider: ProviderId | null = claude ? "claude" : codex ? "codex" : null;
     const dir = claude?.dir ?? codex?.home;
     if (!provider || !dir) throw new AccountsError(404, `No account named "${id}"`);
+    if (provider === "codex" && !this.codexAvailable()) throw new AccountsError(409, CODEX_MISSING);
     if (hasControlChars(dir)) throw new AccountsError(400, "The account folder contains control characters");
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const line = loginCommand(provider, dir, this.claudeBin(loaded.config.claudeBin), this.codexBin());

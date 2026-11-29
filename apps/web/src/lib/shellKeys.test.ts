@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { controlChar, inShellTerminal, keySequence, leaveToShell, matchShellKey, SHELL_TERMINAL_ATTR, shellKeyLabels, terminalKeyStep } from "./shellKeys.ts";
+import { controlChar, inShellTerminal, keySequence, leaveToShell, matchShellKey, SHELL_TERMINAL_ATTR, terminalKeyStep } from "./shellKeys.ts";
 import { matchPaneKey, type KeyLike } from "./paneKeys.ts";
 
 const key = (code: string, mods: Partial<KeyLike> = {}): KeyLike => ({ code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
@@ -45,11 +45,6 @@ test("what a key does to the terminal screen: toggle opens or closes, new opens 
   assert.equal(terminalKeyStep("next", true), "next");
   assert.equal(terminalKeyStep("prev", false), null);
   assert.equal(terminalKeyStep("next", false), null);
-});
-
-test("tooltip labels name the same keys the matcher accepts", () => {
-  assert.deepEqual(shellKeyLabels(true), { toggle: "⌘J", create: "⌘⇧J", cycle: "⌥⇧⌘[ ⌥⇧⌘]" });
-  assert.deepEqual(shellKeyLabels(false), { toggle: "Ctrl+`", create: "Ctrl+Shift+`", cycle: "Ctrl+Alt+Shift+[ ]" });
 });
 
 test("key bar: arrows follow the cursor key mode; the latched Ctrl makes control codes", () => {

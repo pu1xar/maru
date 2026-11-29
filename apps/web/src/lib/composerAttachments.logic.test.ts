@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { attachmentNoteLine, splitAttachmentNotes, textWithAttachmentNotes } from "@maru/shared";
 import {
   attachmentPreviewUrl, distinctNames, formatBytes, looksLikeImage, pasteAttaches, pastedFileName, sentMessageAttachments,
-  terminalAttachmentLabel, uploadFailureReason,
+  terminalAttachmentLabel, uploadFailureReason, uploadShare, uploadsShare,
 } from "./composerAttachments.logic.ts";
 
 test("an upload failure says why: maru's own error, else what the proxy's status means", () => {
@@ -139,4 +139,19 @@ test("notes and recorded images that do not count the same are not paired by ord
     attachmentSources: { x1: { path: "/s/2/image.jpg" } },
   });
   assert.deepEqual(codex.attachments.map((a) => [a.name, a.path]), [["two.heic", "/s/2/two.heic"], ["one.png", "/s/1/one.png"]]);
+});
+
+test("uploadShare is the sent share, held under 1 until the server answers", () => {
+  assert.equal(uploadShare(0, 100), 0);
+  assert.equal(uploadShare(50, 100), 0.5);
+  assert.equal(uploadShare(100, 100), 0.99);
+  assert.equal(uploadShare(10, 0), null);
+  assert.equal(uploadShare(10, null), null);
+});
+
+test("uploadsShare adds the running uploads up and leaves the others out", () => {
+  assert.equal(uploadsShare([{ status: "uploading", sentBytes: 25, sizeBytes: 100 }, { status: "uploading", sentBytes: 75, sizeBytes: 100 }]), 0.5);
+  assert.equal(uploadsShare([{ status: "ready", sentBytes: 100, sizeBytes: 100 }, { status: "uploading", sentBytes: 0, sizeBytes: 100 }]), 0);
+  assert.equal(uploadsShare([{ status: "ready", sentBytes: 100, sizeBytes: 100 }]), null);
+  assert.equal(uploadsShare([{ status: "uploading", sentBytes: 5, sizeBytes: null }]), null);
 });

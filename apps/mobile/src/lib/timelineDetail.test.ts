@@ -38,9 +38,9 @@ test("a failed command opens to its command, output and exit code", () => {
   const label = workEntryDisplayLabel(e, root);
   assert.ok(workEntryCanOpen(e, root, label));
   assert.deepEqual(workEntryDetail(e, root, label), [
-    { kind: "command", text: "pnpm test" },
-    { kind: "output", text: "1 failing", json: false },
-    { kind: "failure", text: "exit 1" },
+    { kind: "command", text: "pnpm test", call: true },
+    { kind: "output", text: "1 failing", json: false, framed: true, call: true },
+    { kind: "failure", text: "exit 1", call: true },
   ]);
 });
 
@@ -54,8 +54,9 @@ test("a tool call lists its arguments and output; a read shows the file it read"
         { key: "pattern", value: "TODO", json: false },
         { key: "path", value: "src", json: false },
       ],
+      call: true,
     },
-    { kind: "output", text: "src/a.ts:3", json: false },
+    { kind: "output", text: "src/a.ts:3", json: false, framed: true, call: true },
   ]);
   const read = entryOf({ ...base("rd"), type: "dynamic_tool", toolName: "Read", input: { file_path: `${root}/src/a.ts` }, output: "content" });
   const rl = workEntryDisplayLabel(read, root);
@@ -74,7 +75,7 @@ test("a file change shows its path from the folder's name (the web's rule), its 
   const blocks = workEntryDetail(e, root, workEntryDisplayLabel(e, root));
   assert.deepEqual(blocks.slice(0, 2), [
     { kind: "path", text: "repo/src/a.ts", counts: { add: "+1", del: "-1" } },
-    { kind: "diff", text: "@@ -1 +1 @@\n-old\n+new" },
+    { kind: "diff", text: "@@ -1 +1 @@\n-old\n+new", path: `${root}/src/a.ts` },
   ]);
 });
 
@@ -135,7 +136,7 @@ test("a web search lists title, a link only for web addresses, and the snippet",
 test("a JSON tool output is flagged, a bare number is just output, and notices read as output text", () => {
   const e = entryOf({ ...base("j"), type: "dynamic_tool", toolName: "Custom", input: { a: 1 }, output: '{"ok":true}' });
   const blocks = workEntryDetail(e, root, workEntryDisplayLabel(e, root));
-  assert.deepEqual(blocks.at(-1), { kind: "output", text: '{\n  "ok": true\n}', json: true });
+  assert.deepEqual(blocks.at(-1), { kind: "output", text: '{\n  "ok": true\n}', json: true, framed: true, call: true });
   assert.equal(isJsonDocumentText("14"), false);
   assert.equal(isJsonDocumentText("[1, 2]"), true);
   const notice = entryOf({ ...base("n"), type: "system_notice", message: "heads up" } as OrchestrationV2TurnItem);

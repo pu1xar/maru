@@ -15,7 +15,7 @@ export const VIEW_MODES: readonly ViewMode[] = ["chat", "terminal"];
 export const TERMINAL_FONTS = [
   {
     id: "bon",
-    label: "Bon Google Sans Code",
+    label: "Bon Google Sans Code (installed first)",
     // The user's iTerm font (installed on this Mac), then the same font from the web for devices
     // without it (index.css), then the tmux web app's fallbacks.
     stack: '"Bon Google Sans Code", "Maru Bon Google Sans Code", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',

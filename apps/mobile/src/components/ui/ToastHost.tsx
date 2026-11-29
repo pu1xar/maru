@@ -14,7 +14,7 @@ import { closeToast, subscribeToasts, toasts, type ToastItem, type ToastType } f
 import { usePalette } from "../../theme.ts";
 import { HEADER_HEIGHT } from "../ScreenHeader.tsx";
 import { Press } from "../Press.tsx";
-import { ui } from "./metrics.ts";
+import { slopTo, ui } from "./metrics.ts";
 import { useChrome } from "./useChrome.ts";
 
 /** The web's TOAST_ICONS (lucide). */
@@ -68,18 +68,18 @@ function Toast({ toast }: { toast: ToastItem }) {
             onPress={() => {
               void Clipboard.setStringAsync(toast.description ?? "").then(() => setCopied(true));
             }}
-            accessibilityLabel={copied ? "Copied" : "Copy error"}
-            hitSlop={10}
+            accessibilityLabel={copied ? "Copied error" : "Copy error"}
+            hitSlop={slopTo(16, 20)}
             style={styles.copy}
           >
-            {copied ? <CheckIcon size={12} color={p.accent} /> : <CopyIcon size={12} color={p.muted} />}
+            {copied ? <CheckIcon size={12} color={c.toastIcon.success} /> : <CopyIcon size={12} color={p.muted} />}
           </Press>
         ) : null}
       </View>
       <Press
         onPress={() => closeToast(toast.id)}
         accessibilityLabel="Dismiss notification"
-        hitSlop={10}
+        hitSlop={slopTo(24)}
         style={[styles.orb, { borderColor: c.groupBorder, backgroundColor: p.surface }]}
       >
         <XIcon size={12} color={p.muted} strokeWidth={2.25} />

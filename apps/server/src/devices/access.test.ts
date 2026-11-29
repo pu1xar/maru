@@ -30,25 +30,35 @@ test("a phone passes its four reads and the attachment upload, and nothing else 
   // Reading an upload back, listing, other writes and the pages stay closed.
   assert.equal(webRouteAllowed("android", "GET", "/api/attachments"), false);
   assert.equal(webRouteAllowed("android", "GET", "/api/attachments/20261116-00000000-0000-4000-8000-000000000000"), false);
-  assert.equal(webRouteAllowed("android", "PUT", "/api/session-archive"), false);
   assert.equal(webRouteAllowed("android", "POST", "/api/attachments/x"), false);
   assert.equal(webRouteAllowed("android", "GET", "/"), false);
 });
 
-test("a phone reads a picture with GET /api/file/raw, a transcript's picture with GET /api/file/blob, and no other file route or file type", () => {
-  const raw = (path: string, method = "GET", route = "/api/file/raw") => webRouteAllowed("android", method, route, new URLSearchParams({ path }));
-  for (const p of ["/private/tmp/x/d-S7.png", "~/pics/a.JPG", "/a/b.jpeg", "/a/b.gif", "/a/b.webp", "/a/b.svg"]) assert.equal(raw(p), true, p);
-  // Other types, a position suffix, a missing path and a folder-looking path.
-  for (const p of ["/etc/hosts", "/a/b.txt", "/a/b.png:12", "/a/b.png/", "/a/png", ""]) assert.equal(raw(p), false, p);
-  assert.equal(webRouteAllowed("android", "GET", "/api/file/raw"), false, "no query");
-  // Only those routes and methods: the text view, listings, HEAD and writes stay closed.
-  for (const route of ["/api/file", "/api/file/tree", "/api/file/raw/", "/api/file/blob/"]) assert.equal(raw("/a/b.png", "GET", route), false, route);
-  for (const method of ["HEAD", "POST", "PUT", "DELETE"]) assert.equal(raw("/a/b.png", method), false, method);
+test("a phone has the Files panel's reads (GET /api/file, /api/file/raw, /api/file/tree) and a transcript's picture, by exact method and path", () => {
+  const get = (route: string, path = "/a/b.txt") => webRouteAllowed("android", "GET", route, new URLSearchParams({ path }));
+  // Any file type and any folder, as the web reads them.
+  for (const p of ["/private/tmp/x/d-S7.png", "~/pics/a.JPG", "/a/b.svg", "/etc/hosts", "/a/b.txt", "/a/b.pdf", "/a/b.mp4", "/a/b.png:12", ""]) {
+    assert.equal(get("/api/file/raw", p), true, `raw ${p}`);
+    assert.equal(get("/api/file", p), true, `view ${p}`);
+  }
+  assert.equal(webRouteAllowed("android", "GET", "/api/file/raw"), true, "no query");
+  assert.equal(webRouteAllowed("android", "GET", "/api/file/tree", new URLSearchParams({ root: "/a", dir: "" })), true);
+  assert.equal(webRouteAllowed("android", "GET", "/api/file/tree"), true);
+  // Exact paths only: no trailing slash, no sub-path, no neighbour.
+  for (const route of ["/api/file/", "/api/file/raw/", "/api/file/tree/", "/api/file/blob/", "/api/file/other", "/api/files", "/api/file/raw/x", "/api/file/tree/a", "/api/fileraw", "//api/file"]) {
+    assert.equal(get(route), false, route);
+  }
+  // Only GET: HEAD and every write stay closed, for each of the four routes.
+  for (const route of ["/api/file", "/api/file/raw", "/api/file/tree", "/api/file/blob"]) {
+    for (const method of ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) assert.equal(webRouteAllowed("android", method, route, new URLSearchParams({ path: "/a/b.png" })), false, `${method} ${route}`);
+  }
   // The blob route takes its own query (path, offset, pointer) and answers with the same GET only.
   const blob = new URLSearchParams({ path: "/x/t.jsonl", offset: "0", pointer: "$.message.content[0].content[0].source.data" });
   assert.equal(webRouteAllowed("android", "GET", "/api/file/blob", blob), true);
   for (const method of ["HEAD", "POST", "PUT", "DELETE"]) assert.equal(webRouteAllowed("android", method, "/api/file/blob", blob), false, `blob ${method}`);
   assert.equal(webRouteAllowed("desktop", "GET", "/api/file/blob", blob), true);
+  // What stays closed beside them: the folder fields' neighbour, the native folder dialog.
+  for (const route of ["/api/fs", "/api/pick-folder", "/api/file-tree", "/api/browse"]) assert.equal(get(route), false, route);
 });
 
 test("a desktop token passes everything but device management", () => {
@@ -65,17 +75,20 @@ test("a phone folds and unfolds a sidebar folder with PUT /api/group-fold and no
   assert.equal(webRouteAllowed("android", "POST", "/api/group-fold"), false);
   assert.equal(webRouteAllowed("android", "DELETE", "/api/group-fold"), false);
   assert.equal(webRouteAllowed("android", "PUT", "/api/group-fold/import"), false);
-  assert.equal(webRouteAllowed("android", "PUT", "/api/session-pin"), false);
+  assert.equal(webRouteAllowed("android", "GET", "/api/session-pin"), false);
 });
 
-test("a phone orders the Groups with POST /api/projects/order and cannot create, rename or delete one", () => {
+test("a phone creates, renames, deletes and orders Groups, with exactly those methods and paths", () => {
   assert.equal(webRouteAllowed("android", "POST", "/api/projects/order"), true);
   assert.equal(webRouteAllowed("android", "GET", "/api/projects/order"), false);
   assert.equal(webRouteAllowed("android", "PUT", "/api/projects/order"), false);
-  assert.equal(webRouteAllowed("android", "POST", "/api/projects"), false);
-  assert.equal(webRouteAllowed("android", "PATCH", "/api/projects/abc"), false);
-  assert.equal(webRouteAllowed("android", "DELETE", "/api/projects/abc"), false);
-  assert.equal(webRouteAllowed("android", "POST", "/api/projects/order/x"), false);
+  assert.equal(webRouteAllowed("android", "POST", "/api/projects"), true);
+  assert.equal(webRouteAllowed("android", "PATCH", "/api/projects/abc"), true);
+  assert.equal(webRouteAllowed("android", "DELETE", "/api/projects/abc"), true);
+  for (const [method, path] of [
+    ["PUT", "/api/projects"], ["DELETE", "/api/projects"], ["PATCH", "/api/projects"], ["GET", "/api/projects/abc"], ["PUT", "/api/projects/abc"], ["POST", "/api/projects/abc"],
+    ["PATCH", "/api/projects/order"], ["DELETE", "/api/projects/order"], ["POST", "/api/projects/order/x"], ["PATCH", "/api/projects/a/b"], ["DELETE", "/api/projects/"],
+  ] as const) assert.equal(webRouteAllowed("android", method, path), false, `${method} ${path}`);
   // The list read is the phone's already.
   assert.equal(webRouteAllowed("android", "GET", "/api/projects"), true);
 });
@@ -119,17 +132,16 @@ test("a phone's session management stops at those routes: other methods, sibling
   for (const path of ["/api/trash/", "/api/trash/empty", "/api/orphans/", "/api/session-units/", "/api/session-units/other", "/api/session-agents/stop", "/api/session-agents/resume", "/api/session-agents/output", "/api/session-agents/count", "/api/session-delete/", "/api/session-names"]) {
     for (const method of ["GET", "POST", "PUT", "DELETE"]) assert.equal(webRouteAllowed("android", method, path), false, `${method} ${path}`);
   }
-  // Writes that stay with the web: the project and sidebar arrangement and the native folder dialog.
+  // Writes that stay with the web: the native folder dialog.
   for (const [method, path] of [
-    ["PUT", "/api/session-pin"], ["PUT", "/api/session-pins"], ["PUT", "/api/session-archive"], ["PUT", "/api/session-project"], ["PUT", "/api/session-order"],
-    ["POST", "/api/fs-complete"], ["GET", "/api/fs-complete/"], ["GET", "/api/pick-folder"], ["POST", "/api/pick-folder"], ["POST", "/api/projects"],
+    ["POST", "/api/fs-complete"], ["GET", "/api/fs-complete/"], ["GET", "/api/pick-folder"], ["POST", "/api/pick-folder"],
   ] as const) assert.equal(webRouteAllowed("android", method, path), false, `${method} ${path}`);
 });
 
 test("a phone lists the subfolders of a typed path (the folder fields, 6y) and nothing else of the file system", () => {
   assert.equal(webRouteAllowed("android", "GET", "/api/fs-complete"), true);
   assert.equal(webRouteAllowed("desktop", "GET", "/api/fs-complete"), true);
-  for (const path of ["/api/file", "/api/file/tree", "/api/file/raw", "/api/fs", "/api/fs-complete/x"]) {
+  for (const path of ["/api/fs", "/api/fs-complete/x"]) {
     assert.equal(webRouteAllowed("android", "GET", path, new URLSearchParams({ path: "/etc/hosts" })), false, path);
   }
 });
@@ -140,5 +152,24 @@ test("no web route hands a device token the APK: it comes through the device lis
   // none of them through the web server's routes.
   for (const path of ["/api/mobile/apk", "/api/mobile/app", `/dl/apk/${"A".repeat(43)}`, "/api/device/apk-link"]) {
     for (const method of ["GET", "HEAD", "POST"]) assert.equal(webRouteAllowed("android", method, path), false, `android ${method} ${path}`);
+  }
+});
+
+test("a phone reads the composer's command, model and MCP lists with GET and nothing else of those paths", () => {
+  for (const p of ["/api/session-commands", "/api/session-models", "/api/session-mcp"]) {
+    assert.equal(webRouteAllowed("android", "GET", p), true, p);
+    for (const method of ["POST", "PUT", "DELETE", "HEAD"]) assert.equal(webRouteAllowed("android", method, p), false, `${method} ${p}`);
+    assert.equal(webRouteAllowed("android", "GET", `${p}/`), false, `${p}/`);
+    assert.equal(webRouteAllowed("android", "GET", `${p}/x`), false, `${p}/x`);
+    assert.equal(webRouteAllowed("desktop", "GET", p), true, `desktop ${p}`);
+  }
+});
+
+test("a phone pins, archives, assigns and orders sessions and previews a delete, with exactly those methods", () => {
+  for (const r of ["PUT /api/session-pin", "PUT /api/session-pins", "PUT /api/session-archive", "PUT /api/session-archive-order", "PUT /api/session-project", "PUT /api/session-order", "POST /api/session-delete/preview"]) {
+    const [method, path] = r.split(" ") as [string, string];
+    assert.equal(webRouteAllowed("android", method, path), true, r);
+    for (const other of ["GET", "POST", "PUT", "PATCH", "DELETE"].filter((x) => x !== method)) assert.equal(webRouteAllowed("android", other, path), false, `${other} ${path}`);
+    assert.equal(webRouteAllowed("android", method, `${path}/`), false, `${r}/`);
   }
 });

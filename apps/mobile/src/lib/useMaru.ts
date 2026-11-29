@@ -3,11 +3,13 @@
 // the web's own (apps/web/src/threadState.ts, model.ts), shared by relative import.
 import { useCallback, useEffect, useReducer, useState } from "react";
 import { THREAD_FIRST_ROWS, THREAD_OLDER_ROWS } from "@maru/shared";
-import type { ClientMessage, PendingQuestionView, PendingSend, Project, ServerMessage, SessionSummary, UsageSnapshot } from "@maru/shared";
+import type { ClientMessage, PendingQuestionView, PendingSend, Project, ServerMessage, SessionHostStatus, SessionSummary, UsageSnapshot } from "@maru/shared";
 import { initialThreadState, threadReducer, type ThreadViewState } from "../../../web/src/threadState.ts";
 import { withFolded } from "../../../web/src/model.ts";
+import { noteServerTime } from "../../../web/src/lib/serverClock.ts";
 import { setGroupFolded, type Pairing } from "./api.ts";
 import type { Connection, ConnectionState } from "./connection.ts";
+import { foregroundAfter, NO_FOREGROUND, type ForegroundCalls } from "./foregroundCalls.logic.ts";
 
 export interface MaruState {
   connection: ConnectionState;
@@ -24,6 +26,10 @@ export interface MaruState {
   setFolded: (key: string, folded: boolean) => void;
   /** The account usage gauges (DESIGN.md 6a), after connect and on every change. */
   usage: UsageSnapshot | null;
+  /** Per session, the tool_use ids the CLI holds in the foreground (`session.foreground`, DESIGN.md 4.5). */
+  foreground: ForegroundCalls;
+  /** The Claude session host (`sessionHost`, DESIGN.md 2b); null until the first message. */
+  sessionHost: SessionHostStatus | null;
   /** The last failed drive command (send, interrupt), for a short notice. */
   lastError: { at: number; threadId: string | null; reqId: string | null; error: string } | null;
 }
@@ -38,6 +44,8 @@ export function useMaru(conn: Connection, pairing: Pairing): MaruState {
   const [lastError, setLastError] = useState<MaruState["lastError"]>(null);
   const [folded, setFoldedState] = useState<ReadonlySet<string>>(new Set());
   const [usage, setUsage] = useState<UsageSnapshot | null>(null);
+  const [foreground, setForeground] = useState<ForegroundCalls>(NO_FOREGROUND);
+  const [sessionHost, setSessionHost] = useState<SessionHostStatus | null>(null);
 
   useEffect(() => conn.onState(setConnection), [conn]);
   useEffect(
@@ -45,6 +53,8 @@ export function useMaru(conn: Connection, pairing: Pairing): MaruState {
       conn.onMessage((msg: ServerMessage) => {
         switch (msg.type) {
           case "hello":
+            // The prompt cache clock compares a server time with now (composer).
+            noteServerTime(msg.serverTime);
             setSessions(new Map(msg.sessions.map((s) => [s.key, s])));
             setProjects(msg.projects);
             // A server built before the folds were kept there sends no list.
@@ -55,6 +65,14 @@ export function useMaru(conn: Connection, pairing: Pairing): MaruState {
             setLoaded(true);
             // The server sends every list again after hello.
             setQueued(new Map());
+            setForeground((prev) => foregroundAfter(prev, msg, Date.now()));
+            setSessionHost(null);
+            break;
+          case "session.foreground":
+            setForeground((prev) => foregroundAfter(prev, msg, Date.now()));
+            break;
+          case "sessionHost":
+            setSessionHost(msg.status);
             break;
           case "index":
             setSessions((prev) => {
@@ -110,7 +128,7 @@ export function useMaru(conn: Connection, pairing: Pairing): MaruState {
     },
     [pairing],
   );
-  return { connection, loaded, sessions, projects, pending, queued, folded, setFolded, usage, lastError };
+  return { connection, loaded, sessions, projects, pending, queued, folded, setFolded, usage, foreground, sessionHost, lastError };
 }
 
 let seq = 0;
@@ -165,12 +183,13 @@ export function useThread(conn: Connection, threadId: string | null): LiveThread
   useEffect(() => {
     if (!threadId) return;
     dispatch({ type: "reset", threadId });
-    const subscribe = () => conn.send({ type: "thread.subscribe", threadId, rows: THREAD_FIRST_ROWS });
+    const subscribe = () => conn.send({ type: "thread.subscribe", threadId, rows: THREAD_FIRST_ROWS, deltas: true });
     const offMsg = conn.onMessage((msg) => {
       if (msg.type === "thread.snapshot") dispatch({ type: "snapshot", snapshot: msg.snapshot });
       else if (msg.type === "thread.events") dispatch({ type: "events", threadId: msg.threadId, events: msg.events });
       else if (msg.type === "thread.error") dispatch({ type: "error", threadId: msg.threadId, error: msg.error });
       else if (msg.type === "thread.older") dispatch({ type: "older", older: msg.older });
+      else if (msg.type === "thread.resumed") dispatch({ type: "resumed", resumed: msg.resumed });
     });
     const offOpen = conn.onOpen(subscribe);
     subscribe();

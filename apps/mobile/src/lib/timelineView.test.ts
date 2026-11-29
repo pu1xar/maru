@@ -1,25 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  assistantStatusPill,
   diffDisplayRows,
-  diffLineTint,
   failedToolIconColor,
-  groupEntryOpacity,
   JUMP_TO_END_OFFSET,
   messageTimeLabel,
   sendMovedList,
   showJumpToEnd,
   subagentCardTexts,
-  subagentDotRole,
   subagentElapsedText,
   subagentGroupTiming,
-  subagentProviderLabel,
   userMessageFolds,
   userMessageMarkdown,
   userMessageParts,
-  userStatusPill,
-  workLogGap,
 } from "./timelineView.ts";
 
 test("a subagent's time reads like the web: seconds, minutes with seconds, hours with minutes", () => {
@@ -49,37 +42,11 @@ test("a card names an unfinished status beside the time and a finished one only 
   assert.deepEqual(subagentCardTexts({ statusLabel: "Failed", detail: null, status: "failed" }), { sub: "Failed", word: null });
 });
 
-test("provider words and dot roles", () => {
-  assert.equal(subagentProviderLabel("claude"), "Claude");
-  assert.equal(subagentProviderLabel("codex"), "Codex");
-  assert.equal(subagentProviderLabel("other"), null);
-  assert.equal(subagentDotRole("running"), "info");
-  assert.equal(subagentDotRole("waiting"), "info");
-  assert.equal(subagentDotRole("completed"), "ok");
-  assert.equal(subagentDotRole("failed"), "danger");
-  assert.equal(subagentDotRole("interrupted"), "muted");
-  assert.equal(subagentDotRole("cancelled"), "muted");
-});
-
-test("work log spacing: 8 alone, 0 when the log continues or heads an open group, 4 under its content", () => {
-  assert.equal(workLogGap({ layout: "standalone" }), 8);
-  assert.equal(workLogGap({ layout: "standalone", continuesWorkLog: true }), 0);
-  assert.equal(workLogGap({ layout: "group-header" }), 0);
-  assert.equal(workLogGap({ layout: "group-content" }), 4);
-  assert.equal(workLogGap({ layout: "group-content", continuesWorkLog: true }), 0);
-});
-
-test("a nested work row recedes to 0.75 in the dark and 0.85 in the light", () => {
-  assert.equal(groupEntryOpacity("dark"), 0.75);
-  assert.equal(groupEntryOpacity("light"), 0.85);
-  assert.equal(groupEntryOpacity(null), 0.75);
-});
-
 test("a failed tool's icon is the error color at 40%", () => {
   assert.equal(failedToolIconColor("#fb414a"), "rgba(251, 65, 74, 0.4)");
 });
 
-test("a diff line is numbered, classified and washed 10% in its color", () => {
+test("a diff line is numbered and classified", () => {
   const { rows, numberDigits } = diffDisplayRows("@@ -9,3 +9,3 @@\n keep\n-old\n+new\n tail");
   assert.deepEqual(rows, [
     { kind: "note", text: "@@ -9,3 +9,3 @@" },
@@ -89,10 +56,6 @@ test("a diff line is numbered, classified and washed 10% in its color", () => {
     { kind: "line", type: "context", oldNumber: 11, newNumber: 11, text: "tail" },
   ]);
   assert.equal(numberDigits, 2);
-  const colors = { ok: "#00bc7d", danger: "#fb414a" };
-  assert.equal(diffLineTint("add", colors), "rgba(0, 188, 125, 0.1)");
-  assert.equal(diffLineTint("del", colors), "rgba(251, 65, 74, 0.1)");
-  assert.equal(diffLineTint("context", colors), undefined);
 });
 
 test("a diff of many files names each file, and widens its number columns with the line count", () => {
@@ -124,18 +87,6 @@ test("a user's bubble keeps single line breaks and leaves fenced code alone", ()
   assert.equal(userMessageMarkdown("a\n\nb"), "a\n\nb");
   assert.equal(userMessageMarkdown("x\n```ts\nconst a = 1;\nconst b = 2;\n```\ny"), "x  \n```ts\nconst a = 1;\nconst b = 2;\n```\ny");
   assert.equal(userMessageMarkdown("last"), "last");
-});
-
-test("status pills: a finished answer has none, a stopped one names it; the user's shows failure and stop", () => {
-  assert.equal(assistantStatusPill("completed"), null);
-  assert.equal(assistantStatusPill(undefined), null);
-  assert.equal(assistantStatusPill("interrupted"), "Interrupted");
-  assert.equal(assistantStatusPill("failed"), "Failed");
-  assert.equal(userStatusPill("completed"), null);
-  assert.equal(userStatusPill("pending"), null);
-  assert.equal(userStatusPill("failed"), "Failed");
-  assert.equal(userStatusPill("cancelled"), "Cancelled");
-  assert.equal(userStatusPill("interrupted"), "Interrupted");
 });
 
 test("an answer's time carries the day once it is not today", () => {

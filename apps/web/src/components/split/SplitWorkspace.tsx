@@ -83,7 +83,7 @@ const GONE_SETTLE_MS = 1500;
 /** A session missing when the page loads is checked again after this, past a restarting server's first index scan. */
 const MISSING_RECHECK_MS = 10_000;
 
-export function SplitWorkspace({ sessions }: { sessions: Map<string, SessionSummary> }) {
+export function SplitWorkspace({ sessions }: { sessions: ReadonlyMap<string, SessionSummary> }) {
   const layout = usePaneLayout();
   const narrow = useMediaQuery(NARROW_QUERY);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -422,7 +422,7 @@ function useElementSize(ref: React.RefObject<HTMLElement | null>): { w: number; 
  * answers before its first scan ends). A 404 first looks for the same session under the
  * provider's other accounts, so an off-list session follows a move too.
  */
-function useSessionSummaries(sessions: Map<string, SessionSummary>, panes: PaneLeaf[]): Map<string, SessionSummary> {
+function useSessionSummaries(sessions: ReadonlyMap<string, SessionSummary>, panes: PaneLeaf[]): Map<string, SessionSummary> {
   const [offList, setOffList] = useState<Map<string, SessionSummary>>(new Map());
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
@@ -544,7 +544,7 @@ async function lookup(key: string): Promise<SessionSummary | "missing" | "unknow
  * the focused pane's ThreadView hears window keys (`windowKeys`, lib/windowKeys.ts), so it switches
  * that pane and moves the keyboard to its input as in the single view.
  */
-function usePaneKeys(layout: PaneLayout, narrow: boolean, frames: Frames | null, sessions: Map<string, SessionSummary>) {
+function usePaneKeys(layout: PaneLayout, narrow: boolean, frames: Frames | null, sessions: ReadonlyMap<string, SessionSummary>) {
   const state = useRef({ layout, narrow, frames, sessions });
   state.current = { layout, narrow, frames, sessions };
 
@@ -629,7 +629,7 @@ function usePaneKeys(layout: PaneLayout, narrow: boolean, frames: Frames | null,
  * A record whose session left the list or whose shell ended is dropped. The shell list is read first
  * when a closed pane held a shell, because the page reads it only while a shell pane is open.
  */
-async function reopenClosedPane(read: () => { frames: Frames | null; sessions: Map<string, SessionSummary> }): Promise<void> {
+async function reopenClosedPane(read: () => { frames: Frames | null; sessions: ReadonlyMap<string, SessionSummary> }): Promise<void> {
   if (paneActions.closedContents().some((c) => c.type === "shell")) await refreshShells();
   const { frames, sessions } = read();
   if (!frames) return;

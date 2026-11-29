@@ -83,6 +83,15 @@ export function pastedFileName(name: string, type: string, now: Date): string {
 }
 
 /** Bytes as the strip shows them: 1 decimal from KB on. */
+/**
+ * The share of an upload sent so far, 0 to 0.99 (the last step is the server's answer), or null when the
+ * size is unknown. The upload's green bar and its percent both read it.
+ */
+export function uploadShare(sentBytes: number, totalBytes: number | null): number | null {
+  if (!totalBytes || totalBytes <= 0) return null;
+  return Math.min(0.99, Math.max(0, sentBytes / totalBytes));
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];
@@ -208,6 +217,26 @@ export interface UploadState {
 
 /** What a send says while uploads run; the composers take it away again once they end. */
 export const UPLOADING = "Attachments are uploading";
+
+/**
+ * The running uploads' combined share sent (0 to 0.99), or null when none is running or no size is
+ * known. The composer shows UPLOADING with this as a green bar, not as an error (user request 2026-11-25).
+ */
+export function uploadsShare(list: ReadonlyArray<{ status: string; sentBytes: number; sizeBytes: number | null }>): number | null {
+  let sent = 0;
+  let total = 0;
+  for (const a of list) {
+    if (a.status !== "uploading" || !a.sizeBytes || a.sizeBytes <= 0) continue;
+    sent += Math.min(a.sentBytes, a.sizeBytes);
+    total += a.sizeBytes;
+  }
+  return uploadShare(sent, total);
+}
+
+/** UPLOADING with the share sent, for a line of text (the terminal view). */
+export function uploadingLine(share: number | null): string {
+  return share === null ? UPLOADING : `${UPLOADING} ${Math.floor(share * 100)}%`;
+}
 
 /** Upload ids to send, or why the message cannot go yet (`uploading`: it can once the uploads end). */
 export function attachmentsToSend(list: readonly UploadState[]): { ids: string[]; blocked: string | null; uploading: boolean } {

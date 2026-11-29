@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { fenceOpenAt } from "../components/chat/userMessageFences.ts";
-import { composerEnter, FENCE_ENTER_HINT, messageToSend, type ComposerKey } from "./composerText.ts";
+import { composerEnter, messageToSend, type ComposerKey } from "./composerText.ts";
 
 test("keeps the start as typed and drops the trailing whitespace, as Claude Code does", () => {
   // Measured on Claude Code 2.1.325: "    a\n    b" and "\n  \n  x  \n  \n" were stored as below.
@@ -80,9 +80,5 @@ describe("composerEnter", () => {
     // From the end of the opener line to the closer's first backtick.
     assert.equal(open[0], text.indexOf("```") + 3);
     assert.equal(open.at(-1), text.lastIndexOf("```") + 2);
-  });
-
-  test("the hint has no sentence period and names a send key", () => {
-    assert.match(FENCE_ENTER_HINT, /^Inside a code block: Enter for a new line, (⌘Enter|Ctrl\+Enter) to send$/);
   });
 });

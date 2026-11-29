@@ -57,7 +57,7 @@ test("retainThread shares one server subscription and unsubscribes on the last r
   const releaseB = hub.retainThread("t1", { pageSize: 5 });
   sockets[0]!.open();
   // The first holder's options make the one subscription.
-  assert.deepEqual(sockets[0]!.sent, [{ type: "thread.subscribe", threadId: "t1", rows: 30 }]);
+  assert.deepEqual(sockets[0]!.sent, [{ type: "thread.subscribe", threadId: "t1", rows: 30, deltas: true }]);
   releaseA();
   releaseA(); // a second call of the same release is a no-op
   assert.equal(sockets[0]!.sent.length, 1);
@@ -118,7 +118,7 @@ test("a subscription given as a function is asked each time the subscribe goes o
   assert.equal(asked, 0, "not asked while the socket is connecting");
   sockets[0]!.open();
   assert.equal(asked, 1);
-  assert.deepEqual(sockets[0]!.sent, [{ type: "thread.subscribe", threadId: "t1", rows: 30, have: { first: "a", last: "a", digests: ["x"], rows: 1 } }]);
+  assert.deepEqual(sockets[0]!.sent, [{ type: "thread.subscribe", threadId: "t1", rows: 30, deltas: true, have: { first: "a", last: "a", digests: ["x"], rows: 1 } }]);
   sockets[0]!.drop();
   runTimers();
   sockets[1]!.open();
@@ -136,6 +136,6 @@ test("resubscribe sends the unsubscribe and then a subscribe with the given opti
   assert.equal(hub.resubscribe("t1", { rows: 30 }), true);
   assert.deepEqual(sockets[0]!.sent, [
     { type: "thread.unsubscribe", threadId: "t1" },
-    { type: "thread.subscribe", threadId: "t1", rows: 30 },
+    { type: "thread.subscribe", threadId: "t1", rows: 30, deltas: true },
   ]);
 });

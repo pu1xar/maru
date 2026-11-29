@@ -6,7 +6,7 @@ import { dragSourceOf, sourcePaneId } from "./paneDrag.ts";
 import type { ShellDragData } from "./paneDrag.ts";
 import { EMPTY_LAYOUT, openSession, openShellPane } from "./paneLayout.ts";
 import { addTab, dropShellInTabs, openShellInTabs, tabsOf } from "./paneTabs.ts";
-import { isShellSelected, shellRowTarget, TERMINAL_GROUP_KEY } from "./shellGroup.ts";
+import { isShellSelected, shellRowTarget } from "./shellGroup.ts";
 import { lastActiveShell, onActiveShellChange, planShellEnd, rememberActiveShell } from "./shellTabs.ts";
 
 const SH1 = "sh-aaaaaaaaaaaa";
@@ -105,10 +105,4 @@ test("the shown shell is one value the screen and the sidebar share: a change te
   off();
   rememberActiveShell(null);
   assert.equal(told, 2, "an unsubscribed listener hears nothing");
-});
-
-test("the fold key is none of the session Groups' keys, so one list holds both", () => {
-  assert.equal(TERMINAL_GROUP_KEY, "view:terminal");
-  for (const k of ["unassigned", "archive:open", "pinned"]) assert.notEqual(TERMINAL_GROUP_KEY, k);
-  assert.ok(!TERMINAL_GROUP_KEY.startsWith("project:"));
 });

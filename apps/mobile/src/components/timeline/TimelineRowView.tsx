@@ -9,7 +9,7 @@
 import { memo, useEffect, useMemo, useState, type ReactNode, createElement } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { Text } from "../ui/Text.tsx";
-import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, CircleStopIcon, CopyIcon, FileIcon, GitForkIcon, ImageIcon, ImageOffIcon, MessagesSquareIcon, Minimize2Icon, MoreHorizontalIcon, Redo2Icon, type LucideIcon } from "lucide-react-native";
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, CircleStopIcon, CopyIcon, GitForkIcon, ImageIcon, MessagesSquareIcon, Minimize2Icon, MoreHorizontalIcon, Redo2Icon, type LucideIcon } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
 import { viewedImageUrls, type OrchestrationV2TurnItem } from "@maru/shared";
 import { foldedMessageLabel, resolveUserMessagePresentation } from "../../../../web/src/client-runtime/userMessage.ts";
@@ -17,6 +17,7 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "../../../../web/s
 import { buildCollapsedProposedPlanPreviewMarkdown } from "../../../../web/src/components/chat/ProposedPlanCard.logic.ts";
 import { formatWorkspaceRelativePath } from "../../../../web/src/filePathDisplay.ts";
 import { interruptDividerDetail } from "../../../../web/src/components/chat/V2LifecycleRow.logic.ts";
+import { resolveAssistantMessageCopyState } from "../../../../web/src/components/chat/MessagesTimeline.logic.ts";
 import type { MessagesTimelineRow } from "../../lib/timeline.ts";
 import { blendOver, isLightPalette, tones } from "../../lib/timelineTones.ts";
 import {
@@ -35,7 +36,7 @@ import { bubbleContent } from "../../lib/appearancePalette.ts";
 import { usePalette, type Palette } from "../../theme.ts";
 import { type } from "../../typography.ts";
 import { messageTarget, openMessageMenu, useMessageActionsKey } from "../../lib/messageActions.ts";
-import { PicturePreview } from "../FileImage.tsx";
+import { AttachmentRows, PicturePreview } from "../FileImage.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Press } from "../Press.tsx";
 import { useFindHighlight } from "./findHighlight.ts";
@@ -107,7 +108,7 @@ function content(row: MessagesTimelineRow) {
     case "assistant-meta":
       return (
         <View style={styles.assistantMeta}>
-          <AssistantMeta text={row.message.text} at={row.message.createdAt} status={row.projectedItem?.item.status} streaming={row.message.streaming} />
+          <AssistantMeta text={row.message.text} at={row.message.createdAt} status={row.projectedItem?.item.status} streaming={row.message.streaming} showCopy={row.showAssistantCopyButton} copyStreaming={row.assistantCopyStreaming} />
         </View>
       );
     case "proposed-plan":
@@ -189,11 +190,11 @@ function DividerLabel({ icon, color, label, detail }: { icon: LucideIcon; color:
   );
 }
 
-/** "Context compacted, 12000 to 4000 tokens": the arrow is an icon, as on the web (text-xs between rules, a failure in the error color). */
+/** "Context compaction 12000 to 4000 tokens": the arrow is an icon, as on the web (text-xs between rules, a failure in the error color). */
 function CompactionRow({ row }: { row: Row<"context-compaction"> }) {
   const p = usePalette();
   const color = row.failed ? tones(p).error : p.muted;
-  const head = row.title ?? "Context compacted";
+  const head = row.title ?? "Context compaction";
   const label = row.title ?? row.label;
   const body = (
     <View style={styles.compaction}>
@@ -229,7 +230,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     return () => clearTimeout(t);
   }, [copied]);
   return (
-    <Press hitSlop={10} onPress={() => void Clipboard.setStringAsync(text).then(() => setCopied(true))} accessibilityLabel={copied ? "Copied" : label} style={styles.iconButton}>
+    <Press hitSlop={10} disabled={copied} onPress={() => void Clipboard.setStringAsync(text).then(() => setCopied(true))} accessibilityLabel={copied ? "Copied" : label} style={styles.iconButton}>
       {copied ? <CheckIcon size={12} color={p.accent} /> : <CopyIcon size={12} color={p.muted} />}
     </Press>
   );
@@ -240,20 +241,6 @@ function Pill({ text, color, border, fill }: { text: string; color: string; bord
   return (
     <View style={[styles.pill, { borderColor: border, backgroundColor: fill }]}>
       <Text style={[type.tiny, { color, fontWeight: "500" }]}>{text}</Text>
-    </View>
-  );
-}
-
-/** The files a message carries, one row each: the icon and the name (web MessageAttachments rows). */
-function AttachmentRows({ p, names }: { p: Palette; names: Array<{ key: string; icon: LucideIcon; name: string }> }) {
-  return (
-    <View style={{ gap: 4 }}>
-      {names.map((a) => (
-        <View key={a.key} style={styles.attachment}>
-          <a.icon size={16} color={p.muted} />
-          <Text numberOfLines={1} style={[type.row, { color: p.text, flex: 1 }]}>{a.name}</Text>
-        </View>
-      ))}
     </View>
   );
 }
@@ -313,7 +300,7 @@ function UserMessageRow({ row }: { row: Row<"message"> }) {
           <FoldedHeader p={p} label={label} summary={first} open={open} onToggle={() => setOpen((o) => !o)} />
           {open ? (
             <ScrollView nestedScrollEnabled style={{ maxHeight: 384 }} contentContainerStyle={styles.foldedBody}>
-              {sent.attachments.length > 0 ? <AttachmentRows p={p} names={sent.attachments.map((a) => ({ key: a.key, icon: a.kind === "image" ? ImageOffIcon : FileIcon, name: a.name }))} /> : null}
+              {sent.attachments.length > 0 ? <AttachmentRows attachments={sent.attachments} standalone={sent.text.trim() === ""} /> : null}
               {sent.text.trim() ? <Markdown text={userMessageMarkdown(sent.text)} color={p.text} cwd={ctx.workspaceRoot} /> : null}
             </ScrollView>
           ) : null}
@@ -344,7 +331,7 @@ function UserMessageRow({ row }: { row: Row<"message"> }) {
       <PaletteScope value={scoped}>
         <View style={[styles.bubble, { backgroundColor: p.userBubble }, corners]}>
           {sent.attachments.length > 0 ? (
-            <AttachmentRows p={bp} names={sent.attachments.map((a) => ({ key: a.key, icon: a.kind === "image" ? ImageOffIcon : FileIcon, name: a.name }))} />
+            <AttachmentRows attachments={sent.attachments} standalone={sent.text.trim() === ""} />
           ) : null}
           {sent.text.trim() ? <UserMessageBody p={bp} text={sent.text} cwd={ctx.workspaceRoot} /> : null}
         </View>
@@ -429,7 +416,7 @@ function AssistantRow({ row }: { row: Row<"message"> }) {
       ) : null}
       {row.showAssistantMeta ? (
         <View style={{ marginTop: 6 }}>
-          <AssistantMeta text={text} at={row.message.createdAt} status={status} streaming={row.message.streaming} />
+          <AssistantMeta text={text} at={row.message.createdAt} status={status} streaming={row.message.streaming} showCopy={row.showAssistantCopyButton} copyStreaming={row.assistantCopyStreaming} />
         </View>
       ) : null}
     </View>
@@ -437,14 +424,16 @@ function AssistantRow({ row }: { row: Row<"message"> }) {
 }
 
 /** Under a finished answer (or after the tool group that trails it): its status if unfinished, a copy button and its time. */
-function AssistantMeta({ text, at, status, streaming }: { text: string; at: string; status: OrchestrationV2TurnItem["status"] | undefined; streaming: boolean }) {
+function AssistantMeta({ text, at, status, streaming, showCopy, copyStreaming }: { text: string; at: string; status: OrchestrationV2TurnItem["status"] | undefined; streaming: boolean; showCopy: boolean; copyStreaming: boolean }) {
   const p = usePalette();
   const pill = assistantStatusPill(status);
   const time = streaming ? "" : messageTimeLabel(at);
+  // The copy button hides while the answer streams or has no text (web AssistantCopyButton).
+  const copy = resolveAssistantMessageCopyState({ text: text ?? null, showCopyButton: showCopy, streaming: copyStreaming });
   return (
     <View style={styles.meta}>
       {pill ? <Pill text={pill} color={p.muted} border={withAlpha(p.border, 0.7)} /> : null}
-      <CopyButton text={text} label="Copy answer" />
+      {copy.visible ? <CopyButton text={copy.text ?? ""} label="Copy answer" /> : null}
       {time ? <Text style={[type.small, { color: p.muted, fontVariant: ["tabular-nums"] }]}>{time}</Text> : null}
     </View>
   );
@@ -456,6 +445,7 @@ function PlanCard({ markdown }: { markdown: string }) {
   const ctx = useTimelineCtx();
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [copied, setCopied] = useState(false);
   const title = proposedPlanTitle(markdown) ?? "Proposed plan";
   const body = stripDisplayedPlanMarkdown(markdown);
   const long = markdown.length > 900 || markdown.split("\n").length > 20;
@@ -479,13 +469,19 @@ function PlanCard({ markdown }: { markdown: string }) {
         <View style={[styles.menu, { borderColor: p.border, backgroundColor: p.surface }]}>
           <Press
             onPress={() => {
-              void Clipboard.setStringAsync(`${markdown.trimEnd()}\n`);
-              setMenu(false);
+              void Clipboard.setStringAsync(`${markdown.trimEnd()}\n`).then(() => {
+                // The web's menu item reads "Copied" for a moment (useCopyToClipboard), then the menu closes here.
+                setCopied(true);
+                setTimeout(() => {
+                  setCopied(false);
+                  setMenu(false);
+                }, 1200);
+              });
             }}
             accessibilityRole="menuitem"
             style={styles.menuItem}
           >
-            <Text style={[type.row, { color: p.text }]}>Copy to clipboard</Text>
+            <Text style={[type.row, { color: p.text }]}>{copied ? "Copied" : "Copy to clipboard"}</Text>
           </Press>
         </View>
       ) : null}
@@ -533,14 +529,14 @@ function EventRow({ row }: { row: Row<"event"> }) {
     return (
       <Rules color={rule} gap={8} paddingVertical={8}>
         <View style={styles.dividerLabel}>
-          <DividerLabel icon={CircleStopIcon} color={p.muted} label="Run interrupted" detail={interruptDividerDetail(item.message)} />
+          <DividerLabel icon={CircleStopIcon} color={p.muted} label="Interrupted" detail={interruptDividerDetail(item.message)} />
         </View>
       </Rules>
     );
   }
   if (item.type === "fork") {
     const fromConversation = item.source.type === "run" || item.source.type === "provider_thread";
-    const label = fromConversation ? "Forked from another conversation" : "Conversation forked";
+    const label = fromConversation ? "Forked from another conversation" : "Conversation fork";
     if (item.source.type !== "run") {
       return (
         <Rules color={rule} gap={8} paddingVertical={8}>
@@ -598,7 +594,6 @@ const styles = StyleSheet.create({
   actionsFrame: { width: "80%", alignItems: "flex-end", paddingRight: 4 },
   actionsRow: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2 },
   iconButton: { minWidth: 24, height: 24, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-  attachment: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
   meta: { flexDirection: "row", alignItems: "center", gap: 8 },
   pill: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 6, paddingVertical: 2 },
   card: { borderRadius: 16, borderWidth: 1, padding: 16 },

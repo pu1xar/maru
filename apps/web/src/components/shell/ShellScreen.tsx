@@ -20,6 +20,7 @@ import { BAR_LINE_CLASS, StripButton, TAB_CLASS, TAB_STATE_CLASS } from "../spli
 import { ShellActionMenu, useAnchoredMenu } from "../ProjectMenus";
 import { Button } from "../ui/button";
 import { endShell, openShellInSplit, shellGone } from "./shellActions";
+import { LoginReturnBanner } from "./LoginReturnBanner";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../PaneHeader";
@@ -166,6 +167,7 @@ export function ShellScreen({ sessionCwd }: { sessionCwd: string | null }) {
         </div>
       </PageHeader>
       <ShellActionMenu menu={menu} onOpenInSplit={openShellInSplit} onEnd={(id) => void end(id)} />
+      <LoginReturnBanner />
       <div data-page-surface="" className="relative min-h-0 min-w-0 flex-1 bg-background">
         {error ? (
           <div role="alert" className="absolute inset-x-3 top-3 z-10 rounded-md border border-border bg-popover px-3 py-2 text-xs text-error-foreground">

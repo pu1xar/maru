@@ -400,6 +400,47 @@ test("pin, order pinned, place a pinned session and unpin reach every /ws client
   await badOrder.text();
 });
 
+test("PUT /api/session-archive-order orders 보관함, archives the listed ones not there yet, and answers 400 to bad keys", async (t) => {
+  const projects = new ProjectStore(":memory:");
+  const index = new SessionIndex((s) => ({
+    ...s, archivedAt: projects.archivedOf(s.provider, s.id), archivePosition: projects.archivePositionOf(s.provider, s.id),
+  }));
+  projects.onChange((c) => {
+    if (c.kind === "assignments") index.reannotate((s) => c.keys.includes(`${s.provider}:${s.id}`));
+  });
+  const chosen = new ChosenStore(":memory:");
+  for (const id of ["t1", "t2", "t3"]) {
+    index.apply({ type: "upsert", session: session(id) });
+    chosen.set("codex", id, true);
+  }
+  const view = new VisibleIndex(index, chosen);
+  const guard = { hosts: new Set<string>(), origins: new Set<string>() };
+  const server = createServer({ view, projects, chosen, guard, webDir: "/nonexistent" });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  guard.hosts.add(`127.0.0.1:${port}`);
+  const put = (p: string, body: unknown) => fetch(`http://127.0.0.1:${port}${p}`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const order = () => ["t1", "t2", "t3"].map((id) => [id, index.get(`codex:acct:${id}`)?.archivePosition ?? null]);
+  assert.equal((await put("/api/session-archive", { provider: "codex", id: "t1", archived: true })).status, 200);
+  assert.equal((await put("/api/session-archive", { provider: "codex", id: "t2", archived: true })).status, 200);
+  // t2 was archived last, so it is on top.
+  const [[, p1], [, p2]] = order() as [[string, number], [string, number]];
+  assert.ok(p2 < p1);
+  // t3 is not archived yet: listing it archives it, between the two.
+  assert.equal((await put("/api/session-archive-order", { keys: ["codex:t2", "codex:t3", "codex:t1"] })).status, 200);
+  assert.deepEqual(order(), [["t1", 2], ["t2", 0], ["t3", 1]]);
+  assert.equal(typeof index.get("codex:acct:t3")?.archivedAt, "number");
+  for (const keys of [[], ["codex:t1", "codex:t1"], ["bad"], "codex:t1"]) {
+    const bad = await put("/api/session-archive-order", { keys });
+    assert.equal(bad.status, 400);
+    await bad.text();
+  }
+  assert.deepEqual(order(), [["t1", 2], ["t2", 0], ["t3", 1]]);
+});
+
 test("/ws thread.setPermissionMode reaches the Claude run; Codex sessions and refusals answer command.error; close reaches Codex too", async (t) => {
   const projects = new ProjectStore(":memory:");
   const index = new SessionIndex();
@@ -510,6 +551,86 @@ test("/ws thread.setPermissionMode reaches the Claude run; Codex sessions and re
     ["r3", CLAUDE, "This session is not run by this server"],
   ]);
   projects.close();
+});
+
+test("/ws thread.send with now sends, then does what Send now does; without now, for Codex, or with nothing to move it does not", async (t) => {
+  const projects = new ProjectStore(":memory:");
+  const chosen = new ChosenStore(":memory:");
+  const view = new VisibleIndex(new SessionIndex(), chosen);
+  const CLAUDE = "claude:acct:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const CODEX = "codex:acct:11111111-2222-4333-8444-555555555555";
+  const calls: unknown[][] = [];
+  let outcome: "sent" | "nothing" | "throw" = "sent";
+  const runs = {
+    handles: (k: string) => k.startsWith("claude:"),
+    allPending: () => [],
+    allForeground: () => [],
+    async send(key: string, text: string) {
+      calls.push(["send", key, text]);
+      return undefined;
+    },
+    async sendNow(key: string) {
+      calls.push(["sendNow", key]);
+      if (outcome === "throw") throw new DriveError("host connection lost");
+      return outcome === "sent"
+        ? { outcome: "sent" as const, moved: 0, sent: 1, notice: "Sent 1 queued message now" }
+        : { outcome: "nothing" as const, moved: 0, sent: 0, notice: "Nothing to send now" };
+    },
+  } as unknown as ClaudeRuns;
+  const codexRuns = {
+    handles: (k: string) => k.startsWith("codex:"),
+    allPending: () => [],
+    async send(key: string, text: string) {
+      calls.push(["codex send", key, text]);
+      return undefined;
+    },
+  } as unknown as CodexRuns;
+  const guard = { hosts: new Set<string>(), origins: new Set<string>() };
+  const pendingSends = {
+    all: () => [],
+    list: () => [],
+    stored: () => [],
+    sent: () => undefined,
+    apply: () => undefined,
+  } as unknown as PendingSends;
+  const server = createServer({ view, projects, chosen, runs, codexRuns, pendingSends, guard, webDir: "/nonexistent" });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  guard.hosts.add(`127.0.0.1:${port}`);
+  const messages: ServerMessage[] = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  t.after(() => ws.close());
+  ws.on("message", (d) => messages.push(JSON.parse(String(d)) as ServerMessage));
+  await new Promise((r) => ws.once("open", r));
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  const sendMsg = (m: unknown) => ws.send(JSON.stringify(m));
+
+  sendMsg({ type: "thread.send", reqId: "a", threadId: CLAUDE, text: "plain" });
+  await settle();
+  sendMsg({ type: "thread.send", reqId: "b", threadId: CLAUDE, text: "now", now: true });
+  await settle();
+  sendMsg({ type: "thread.send", reqId: "c", threadId: CODEX, text: "codex", now: true });
+  await settle();
+  outcome = "nothing";
+  sendMsg({ type: "thread.send", reqId: "d", threadId: CLAUDE, text: "idle", now: true });
+  await settle();
+  outcome = "throw";
+  sendMsg({ type: "thread.send", reqId: "e", threadId: CLAUDE, text: "fails", now: true });
+  await settle();
+
+  assert.deepEqual(calls, [
+    ["send", CLAUDE, "plain"],
+    ["send", CLAUDE, "now"], ["sendNow", CLAUDE],
+    ["codex send", CODEX, "codex"],
+    ["send", CLAUDE, "idle"], ["sendNow", CLAUDE],
+    ["send", CLAUDE, "fails"], ["sendNow", CLAUDE],
+  ]);
+  const results = messages.filter((m) => m.type === "command.result").map((m) => (m.type === "command.result" ? [m.reqId, m.command, m.notice] : []));
+  assert.deepEqual(results, [["b", "sendNow", "Sent 1 queued message now"]]);
+  // The message was sent, so the failure of the second step takes nothing back into the composer.
+  const errors = messages.filter((m) => m.type === "command.error");
+  assert.deepEqual(errors.map((m) => (m.type === "command.error" ? [m.reqId, m.error, "unsent" in m] : [])), [["e", "host connection lost", false]]);
 });
 
 test("attachments: upload, read back only from this app's pages, send by id, and a device sends only its own uploads", async (t) => {

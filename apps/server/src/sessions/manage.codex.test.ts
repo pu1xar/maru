@@ -177,7 +177,11 @@ test("without a daemon, a small family is removed directly: rows, edges, tools a
   makeDb(home);
   const f = family(home);
   const r = rig(t, [home]);
+  const preview = r.manage.previewDelete({ targets: [del(f.P), del("00000000-0000-4000-8000-00000000dead")] }).items;
+  assert.deepEqual([preview[0]!.outcome, preview[0]!.threads, preview[0]!.problem], ["purge", 3, null], "the family's size, subagent threads included");
+  assert.deepEqual([preview[1]!.outcome, preview[1]!.sizeBytes, preview[1]!.problem === null], [null, null, false]);
   const res = await r.manage.deleteSession(del(f.P));
+  assert.equal(res.sizeBytes, preview[0]!.sizeBytes);
   assert.deepEqual([res.outcome, res.trashKey, res.ids], ["deleted", null, [f.P, f.C, f.G]]);
   assert.deepEqual(rows(home).map((x) => x.id), [f.U]);
   assert.deepEqual(rows(home, "thread_spawn_edges"), []);

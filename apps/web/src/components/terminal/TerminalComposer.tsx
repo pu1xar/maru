@@ -15,12 +15,14 @@ import type { ClientMessage, SessionCommand, SessionSummary, ThreadSnapshot } fr
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { attachmentsToSend, UPLOADING, useComposerAttachments } from "~/lib/composerAttachments";
+import { uploadingLine, uploadsShare } from "~/lib/composerAttachments.logic";
 import { useComposerDraft } from "~/lib/composerDraft";
 import { markSent, recallQueued, sendQueuedNow, useQueuedMessages, useRecalling, useSendingNow } from "~/lib/queuedMessages";
 import { canSendNow, hasQueuedForSendNow, recallableIds } from "~/lib/queuedMessages.logic";
 import { caretOnFirstLine, caretOnLastLine } from "~/lib/caretLine";
 import { stepHistory } from "~/lib/composerHistory.logic";
-import { composerEnter, composerKeyOf, FENCE_ENTER_HINT, messageToSend } from "~/lib/composerText";
+import { composerKeyOf, messageToSend } from "~/lib/composerText";
+import { composerKeyAction, fenceEnterHint, oppositeKeyLabel, sendButtonAction, sendKeyLabel, useComposerPrefs, type ComposerPrefs } from "~/lib/composerPrefs";
 import { useRewindScreen } from "~/lib/rewind";
 import { CLEAR_HINT_MS, isDoublePress } from "~/lib/rewind.logic";
 import { useWindowKeysRef } from "~/lib/windowKeys";
@@ -32,6 +34,7 @@ import { interceptMessage, useSessionPicker } from "~/lib/sessionPicker";
 import { socketHub } from "~/lib/socket";
 import { nextReqId, sendBlocker, useCommandFeedback } from "../chat/ThreadComposer";
 import { fenceOpenAt } from "../chat/userMessageFences";
+import { argumentGuide, completeOption, type ArgumentGuide } from "../chat/commandArgumentHint";
 import { pickCommand, searchSlashCommands, slashQuery } from "../chat/composerSlashCommandSearch";
 import { useFileDrop } from "../chat/ComposerAttachments";
 import { GoalStatusText } from "../GoalStatusText";
@@ -75,44 +78,73 @@ function escapeIsOurs(target: EventTarget | null, root: HTMLElement | null, page
   return pageKeys && target.closest("[data-view-mode-toggle]") !== null;
 }
 
+/** One row of the menu: a command, or a value or flag offered for the argument being typed. */
+interface MenuRow {
+  key: string;
+  sigil: string;
+  name: string;
+  hint: string;
+  description: string;
+}
+
+function commandMenuRow(item: SessionCommand): MenuRow {
+  return { key: `${item.sigil}${item.name}`, sigil: item.sigil, name: item.name, hint: item.argumentHint, description: item.description };
+}
+
+/** The usage line of a command being given its arguments: the part the caret is in normal, the rest dim. */
+function ArgumentLine(props: { guide: ArgumentGuide }) {
+  const { guide } = props;
+  return (
+    <div className="term-dim term-signature" data-argument-line="" role="note">
+      {guide.command}
+      {guide.parts.map((part, index) => (
+        <span key={`${index}:${part.text}`} className={index === guide.active ? "term-fg" : undefined}>
+          {" "}
+          {part.text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function SlashMenu(props: {
   listId: string;
-  items: readonly SessionCommand[];
+  label?: string;
+  items: readonly MenuRow[];
   query: string;
   active: number;
   status: string | null;
   onHighlight: (i: number) => void;
-  onPick: (item: SessionCommand) => void;
+  onPick: (index: number) => void;
 }) {
   const start = menuWindowStart(props.active, props.items.length, MENU_ROWS);
   const shown = props.items.slice(start, start + MENU_ROWS);
   if (props.items.length === 0) return <div className="term-dim term-menu-status">{props.status ?? "No matching commands"}</div>;
   return (
-    <div id={props.listId} role="listbox" aria-label="Commands" className="term-menu">
+    <div id={props.listId} role="listbox" aria-label={props.label ?? "Commands"} className="term-menu">
       {shown.map((item, i) => {
         const index = start + i;
         const on = index === props.active;
-        const name = `${item.sigil}${item.name}`;
         const q = props.query.toLowerCase();
         const match = q && item.name.toLowerCase().startsWith(q) ? q.length : 0;
         const description = oneLine(item.description);
         return (
           <div
-            key={name}
+            key={item.key}
             id={`${props.listId}-${index}`}
             role="option"
             aria-selected={on}
             className={on ? "term-menu-row term-accent" : "term-menu-row term-dim"}
             onMouseMove={() => props.onHighlight(index)}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => props.onPick(item)}
+            onClick={() => props.onPick(index)}
           >
             <span className="term-menu-name">
               {on ? "❯ " : "  "}
               {item.sigil}
               <b className={on ? undefined : "term-fg"}>{item.name.slice(0, match)}</b>
               {item.name.slice(match)}
-              {item.argumentHint ? ` ${item.argumentHint}` : ""}
+              {item.hint ? ` ${item.hint}` : ""}
             </span>
             <span className="term-menu-desc" title={description}>
               {description}
@@ -124,10 +156,18 @@ function SlashMenu(props: {
   );
 }
 
-function ShortcutHelp(props: { modes: boolean }) {
+function ShortcutHelp(props: { modes: boolean; prefs: ComposerPrefs; claudeTurn: boolean }) {
   // The CLI's `?` grid (measured), with the keys this mode has. Columns wrap on a narrow screen.
+  // The Send shortcut setting changes the newline rows and adds the send key; while a Claude turn
+  // runs, the key that sends the other way (Queue or Send now) is listed too.
+  const sendKey = sendKeyLabel(props.prefs.sendShortcut, IS_MAC);
+  const other = props.prefs.whileRunning === "send-now" ? "queue" : "send now";
+  const sendRows = [
+    ...(props.prefs.sendShortcut === "enter" ? ["\\⏎ for newline", "shift + ⏎ for newline"] : ["⏎ or shift + ⏎ for newline", `${sendKey} to send`]),
+    ...(props.claudeTurn ? [`${oppositeKeyLabel(IS_MAC)} to ${other}`] : []),
+  ];
   const cols = [
-    ["/ for commands", "\\⏎ for newline", "shift + ⏎ for newline"],
+    ["/ for commands", ...sendRows],
     ["double tap esc to clear input", "esc to interrupt", ...(props.modes ? ["shift + tab to auto-accept edits"] : []), "↑ ↓ for history", "↓ to manage agents"],
     ["ctrl + o for verbose output", `${MODE_SHORTCUT_LABEL} to switch to chat`, "? to close this list"],
   ];
@@ -250,7 +290,11 @@ export function TerminalComposer(props: {
   const caretAfter = useRef<number | null>(null);
   // Where the caret is, for the hint that Enter adds a line inside a code block.
   const [caret, setCaret] = useState(0);
-  const inFence = fenceOpenAt(text, Math.min(caret, text.length));
+  // Which key sends and what a message does while a Claude turn runs (Settings, Chat).
+  const composerPrefs = useComposerPrefs();
+  const claudeTurn = canSendNow(session, props.isSubagent);
+  const fenceHint = fenceEnterHint(composerPrefs.sendShortcut, IS_MAC);
+  const inFence = fenceHint !== null && fenceOpenAt(text, Math.min(caret, text.length));
 
   // ↑/↓ history: index into the list from the end; null while editing a new message.
   const [historyAt, setHistoryAt] = useState<number | null>(null);
@@ -261,14 +305,34 @@ export function TerminalComposer(props: {
   const [dismissedFor, setDismissedFor] = useState<string | null>(null);
   const query = blocker === null ? slashQuery(text) : null;
   const menuOpen = query !== null && dismissedFor !== text;
-  const commandList = useSessionCommands(session.key, menuOpen);
+  // Past `/name ` the command's argument hint guides the typing (commandArgumentHint.ts): a usage
+  // line over the top rule, and the literal values or flags of the part the caret is in as menu rows.
+  const inArguments = blocker === null && /^\/\S+\s/.test(text);
+  const commandList = useSessionCommands(session.key, menuOpen || inArguments);
   const items = useMemo(
     () => (menuOpen && commandList.commands ? searchSlashCommands(commandList.commands, query ?? "") : []),
     [menuOpen, commandList.commands, query],
   );
-  const [highlight, setHighlight] = useState<{ query: string | null; index: number }>({ query: null, index: 0 });
-  const activeIndex = highlight.query === query ? Math.min(highlight.index, Math.max(0, items.length - 1)) : 0;
   const picker = useSessionPicker(session, props.snapshot?.state ?? null, { onError: setError });
+  const guide = useMemo(
+    () => (inArguments && !menuOpen && picker.kind === null ? argumentGuide(commandList.commands, text, caret) : null),
+    [inArguments, menuOpen, picker.kind, commandList.commands, text, caret],
+  );
+  const optionsOpen = guide !== null && guide.options.length > 0 && dismissedFor !== text;
+  const menuRows = useMemo<MenuRow[]>(
+    () =>
+      menuOpen
+        ? items.map(commandMenuRow)
+        : optionsOpen && guide
+          ? guide.options.map((o) => ({ key: o, sigil: "", name: o, hint: "", description: guide.optionKind === "flag" ? `Flag of ${guide.command}` : `Value for ${guide.command}` }))
+          : [],
+    [menuOpen, items, optionsOpen, guide],
+  );
+  const listOpen = menuOpen || optionsOpen;
+  // The highlight belongs to the list it was moved in (the query, or the options offered); a new one starts at the top.
+  const listKey = menuOpen ? query : optionsOpen && guide ? `\u0000${guide.options.join("|")}` : null;
+  const [highlight, setHighlight] = useState<{ query: string | null; index: number }>({ query: null, index: 0 });
+  const activeIndex = highlight.query === listKey ? Math.min(highlight.index, Math.max(0, menuRows.length - 1)) : 0;
   const pickerListId = useId();
   /** `/model` alone opens its picker; a CLI screen maru does not have gets the notice and the text stays. True when handled. */
   const intercept = (body: string): boolean => {
@@ -404,7 +468,8 @@ export function TerminalComposer(props: {
     textareaRef.current?.focus({ preventScroll: true });
   }, [inputReady, props.viewingThreadId]);
 
-  const send = (raw: string) => {
+  /** `how` "send-now" asks the server to run the message at once (thread.send `now`), as the chat input does. */
+  const send = (raw: string, how: "send" | "queue" | "send-now" = sendButtonAction(composerPrefs.whileRunning, claudeTurn)) => {
     const body = messageToSend(raw);
     if ((body === null && att.items.length === 0) || blocker) return;
     if (toSend.blocked) return setError(toSend.blocked);
@@ -413,7 +478,8 @@ export function TerminalComposer(props: {
     setError(null);
     setNotice(null);
     const attachments = toSend.ids.length > 0 ? { attachments: toSend.ids } : {};
-    if (!socketHub().send({ type: "thread.send", threadId: session.key, text: body ?? "", reqId: nextReqId(), ...attachments })) {
+    const now = how === "send-now" ? { now: true } : {};
+    if (!socketHub().send({ type: "thread.send", threadId: session.key, text: body ?? "", reqId: nextReqId(), ...attachments, ...now })) {
       setError("Disconnected from server, could not send");
       return;
     }
@@ -434,6 +500,17 @@ export function TerminalComposer(props: {
     const picked = pickCommand(item, how);
     if (picked.send) return send(picked.text);
     setText(picked.text);
+    textareaRef.current?.focus();
+  };
+
+  /** Puts a value or flag of the argument in, with the space after it. */
+  const chooseOption = (index: number) => {
+    const option = guide?.options[index];
+    if (!guide || option === undefined) return;
+    const done = completeOption(text, guide.replace, option);
+    caretAfter.current = done.caret;
+    setText(done.text);
+    setCaret(done.caret);
     textareaRef.current?.focus();
   };
 
@@ -555,28 +632,26 @@ export function TerminalComposer(props: {
       cycleMode();
       return;
     }
-    if (menuOpen) {
+    if (listOpen) {
       if (event.key === "Escape") {
         event.preventDefault();
         setDismissedFor(text);
         return;
       }
-      const item = items[activeIndex];
-      if (item) {
+      if (menuRows[activeIndex]) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
           const step = event.key === "ArrowDown" ? 1 : -1;
-          setHighlight({ query, index: (activeIndex + step + items.length) % items.length });
+          setHighlight({ query: listKey, index: (activeIndex + step + rows.length) % rows.length });
           return;
         }
-        if (event.key === "Tab") {
+        const tab = event.key === "Tab";
+        const enter = event.key === "Enter" && !event.shiftKey && !event.altKey;
+        if (tab || enter) {
           event.preventDefault();
-          pick(item, "tab");
-          return;
-        }
-        if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
-          event.preventDefault();
-          pick(item, "enter");
+          const item = items[activeIndex];
+          if (menuOpen && item) pick(item, tab ? "tab" : "enter");
+          else chooseOption(activeIndex);
           return;
         }
       }
@@ -614,9 +689,10 @@ export function TerminalComposer(props: {
         insertNewline(el, false);
         return;
       }
-      // Shift, or a code block not closed yet before the caret: the textarea adds the line. Cmd or
-      // Ctrl with Enter sends anyway (lib/composerText.ts).
-      if (composerEnter(composerKeyOf(event), text, el.selectionStart) !== "send") return;
+      // Shift, a code block not closed yet before the caret, or the Cmd+Enter setting: the textarea
+      // adds the line. Which Enter sends, and how while a Claude turn runs, is composerKeyAction.
+      const action = composerKeyAction({ event: composerKeyOf(event), text, caret: el.selectionStart, prefs: composerPrefs, claudeTurn });
+      if (action !== "send" && action !== "queue" && action !== "send-now") return;
       event.preventDefault();
       const at = el.selectionStart;
       // CLI: a backslash right before Enter makes a new line instead of sending.
@@ -624,7 +700,7 @@ export function TerminalComposer(props: {
         insertNewline(el, true);
         return;
       }
-      send(text);
+      send(text, action);
     }
   };
 
@@ -642,7 +718,12 @@ export function TerminalComposer(props: {
 
   return (
     <div ref={rootRef} className={drop.over ? "term-composer term-composer-drop" : "term-composer"} {...drop.handlers}>
-      {error ? (
+      {error === UPLOADING ? (
+        // A send waiting for its uploads is not an error: the dim line with the share sent so far.
+        <div role="status" className="term-dim term-pre-wrap">
+          {uploadingLine(uploadsShare(att.items))}
+        </div>
+      ) : error ? (
         <div role="alert" className="term-err term-pre-wrap">
           {error}
         </div>
@@ -665,17 +746,23 @@ export function TerminalComposer(props: {
         <>
           {picker.kind ? (
             <TerminalSessionPicker picker={picker} provider={session.provider} listId={pickerListId} />
-          ) : menuOpen ? (
+          ) : listOpen ? (
             <SlashMenu
               listId={listId}
-              items={items}
-              query={query ?? ""}
+              label={menuOpen ? "Commands" : guide?.optionKind === "flag" ? "Flags" : "Values"}
+              items={menuRows}
+              query={menuOpen ? (query ?? "") : ""}
               active={activeIndex}
               status={menuStatus}
-              onHighlight={(index) => setHighlight({ query, index })}
-              onPick={(item) => pick(item, "click")}
+              onHighlight={(index) => setHighlight({ query: listKey, index })}
+              onPick={(index) => {
+                const item = items[index];
+                if (menuOpen && item) pick(item, "click");
+                else chooseOption(index);
+              }}
             />
           ) : null}
+          {guide && !picker.kind ? <ArgumentLine guide={guide} /> : null}
           {clearHint ? (
             // Measured: the hint takes the effort line's place over the top rule.
             <div className="term-dim term-effort" data-esc-clear-hint="">
@@ -698,10 +785,10 @@ export function TerminalComposer(props: {
               spellCheck={false}
               aria-label="Message"
               aria-autocomplete="list"
-              aria-controls={picker.list?.rows.length ? pickerListId : menuOpen && items.length > 0 ? listId : undefined}
+              aria-controls={picker.list?.rows.length ? pickerListId : listOpen && menuRows.length > 0 ? listId : undefined}
               aria-activedescendant={
                 picker.list?.rows.length ? terminalPickerOptionId(pickerListId, picker.active)
-                  : menuOpen && items.length > 0 ? `${listId}-${activeIndex}` : undefined
+                  : listOpen && menuRows.length > 0 ? `${listId}-${activeIndex}` : undefined
               }
               placeholder={placeholder}
               onPaste={att.onPaste}
@@ -724,12 +811,12 @@ export function TerminalComposer(props: {
         </>
       )}
       {rewind.state.open ? null : help ? (
-        <ShortcutHelp modes={canCycle} />
+        <ShortcutHelp modes={canCycle} prefs={composerPrefs} claudeTurn={claudeTurn} />
       ) : (
         <div className="term-footer">
           {inFence && !selectedRow ? (
             <div className="term-dim" data-fence-enter-hint="">
-              {FENCE_ENTER_HINT}
+              {fenceHint}
             </div>
           ) : null}
           {selectedRow ? (

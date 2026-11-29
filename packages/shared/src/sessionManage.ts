@@ -3,6 +3,7 @@
 // `content-type: application/json`; every error is { error: string } with its status.
 //
 //   POST /api/session-delete        SessionTarget   -> DeleteSessionResult
+//   POST /api/session-delete/preview { targets: SessionTarget[] } -> DeletePreview
 //   GET  /api/trash                                 -> TrashList
 //   POST /api/trash/restore         TrashKey        -> RestoreTrashResult
 //   POST /api/trash/purge           TrashKey        -> PurgeTrashResult
@@ -40,6 +41,23 @@ export interface DeleteSessionResult {
   /** Sessions removed: Claude the id; Codex the thread and its subagent threads. */
   ids: string[];
 }
+
+/**
+ * Where a delete would send one target and the size that decided it, read the way the delete reads
+ * it. `outcome` and `sizeBytes` are null when the target could not be read (`problem` says why).
+ */
+export interface DeletePreviewItem {
+  provider: ProviderId;
+  account: AccountId;
+  id: string;
+  sizeBytes: number | null;
+  outcome: "trash" | "purge" | null;
+  /** Codex: the thread and its subagent threads. Claude: 1. */
+  threads: number;
+  problem: string | null;
+}
+/** One item per requested target, in the order asked. */
+export interface DeletePreview { items: DeletePreviewItem[] }
 
 export interface TrashItem {
   key: string;
@@ -122,7 +140,11 @@ export interface UnitRow extends SessionUnit {
   open: boolean;
   locked: boolean;
 }
-export interface AllUnits { units: UnitRow[] }
+export interface AllUnits {
+  units: UnitRow[];
+  /** Subtree bytes of every Claude session id with a subtree, units or not: the part of a delete's size beyond the transcript. */
+  subtreeBytes: Record<string, number>;
+}
 /** Units are removed for good; a session in the list (locked) keeps no units from being removed, an open one's do. */
 export interface DeleteUnit { provider: "claude"; account: AccountId; id: string; kind: UnitKind; unitId: string }
 export interface DeleteUnitResult { ok: true; removed: number; freedBytes: number }

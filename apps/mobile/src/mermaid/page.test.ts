@@ -53,10 +53,3 @@ test("diagram text cannot end its script element or break out of the page's data
   const data = /window\.__MARU_MERMAID__=(\{.*?\});<\/script>/s.exec(html)![1]!;
   assert.equal((JSON.parse(data) as { source: string }).source, source);
 });
-
-test("the page paints with the theme's colors", () => {
-  const html = mermaidPageHtml("graph TD", darkPalette, NONCE);
-  assert.ok(html.includes(`--pele-fg:${darkPalette.text}`));
-  assert.ok(html.includes(`background:${darkPalette.bg}`));
-  assert.ok(html.includes("--pele-bg:transparent"));
-});

@@ -6,7 +6,12 @@
 // subfolders of a typed path (`GET /api/fs-complete`, DESIGN.md 6z).
 import type {
   AllUnits,
+  ArchiveOrder,
+  ArchiveSession,
+  AssignSession,
   ChooseSession,
+  CreateProject,
+  DeletePreview,
   DeleteOrphanResult,
   DeleteSessionResult,
   DeleteUnit,
@@ -15,10 +20,12 @@ import type {
   MoveSession,
   MoveSessionResult,
   OrphanList,
+  PinSession,
   PurgeTrashResult,
   RehomeSession,
   RehomeSessionResult,
   RenameSession,
+  RenameSessionResult,
   RestoreTrashResult,
   ResumeCommand,
   SessionAgentsResponse,
@@ -27,13 +34,14 @@ import type {
   SessionTarget,
   SessionUnits,
   TrashList,
+  UpdateProject,
 } from "@maru/shared";
 import { unitLabelsOf, type UnitLabel } from "../../../web/src/components/settings/manageModel.ts";
 import { auth, call, type Pairing } from "./api.ts";
 
 const json = (p: Pairing) => ({ ...auth(p.token), "content-type": "application/json" });
 const get = <T>(p: Pairing, path: string) => call<T>(`${p.server}${path}`, { headers: auth(p.token) });
-const send = <T>(p: Pairing, method: "POST" | "PUT", path: string, body: unknown) =>
+const send = <T>(p: Pairing, method: "POST" | "PUT" | "PATCH", path: string, body: unknown) =>
   call<T>(`${p.server}${path}`, { method, headers: json(p), body: JSON.stringify(body) });
 
 /** Page size for reading every candidate; the loop keeps going until `total` is reached (web fetchAllCandidates). */
@@ -49,6 +57,11 @@ export async function fetchAllCandidates(p: Pairing): Promise<SessionSummary[]> 
     // An empty page ends the loop too, in case the total shrank between two pages.
     if (all.length >= page.total || page.sessions.length === 0) return all;
   }
+}
+
+/** One page of the sessions outside the list, matching `q` (web fetchSessionCandidates). */
+export function fetchCandidatePage(p: Pairing, q: string, offset: number, limit: number): Promise<SessionCandidates> {
+  return get<SessionCandidates>(p, `/api/session-candidates?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`);
 }
 
 export const fetchOrphans = (p: Pairing) => get<OrphanList>(p, "/api/orphans");
@@ -73,8 +86,9 @@ export function resumeCommand(p: Pairing, t: SessionTarget): Promise<ResumeComma
   return get<ResumeCommand>(p, `/api/session-resume-command?${new URLSearchParams({ provider: t.provider, account: t.account, id: t.id })}`);
 }
 
-export async function renameSession(p: Pairing, body: RenameSession): Promise<void> {
-  await send(p, "PUT", "/api/session-name", body);
+/** The answer's `notice` says when the name is kept in maru only (a process holds the session open). */
+export function renameSession(p: Pairing, body: RenameSession): Promise<RenameSessionResult> {
+  return send<RenameSessionResult>(p, "PUT", "/api/session-name", body);
 }
 
 
@@ -90,3 +104,39 @@ export const restoreTrash = (p: Pairing, key: string) => send<RestoreTrashResult
 export const purgeTrash = (p: Pairing, key: string) => send<PurgeTrashResult>(p, "POST", "/api/trash/purge", { key });
 export const moveSession = (p: Pairing, body: MoveSession) => send<MoveSessionResult>(p, "POST", "/api/session-move", body);
 export const rehomeSession = (p: Pairing, body: RehomeSession) => send<RehomeSessionResult>(p, "POST", "/api/session-rehome", body);
+
+// ---- The drawer's menus (web projectsApi.ts, same paths and bodies): the list follows each write over /ws ----
+
+export async function pinSession(p: Pairing, body: PinSession): Promise<void> {
+  await send(p, "PUT", "/api/session-pin", body);
+}
+
+export async function archiveSession(p: Pairing, body: ArchiveSession): Promise<void> {
+  await send(p, "PUT", "/api/session-archive", body);
+}
+
+/** Puts sessions into Archive in this order, top first. */
+export async function orderArchive(p: Pairing, body: ArchiveOrder): Promise<void> {
+  await send(p, "PUT", "/api/session-archive-order", body);
+}
+
+/** `projectId: null` is Unsorted. */
+export async function assignSession(p: Pairing, body: AssignSession): Promise<void> {
+  await send(p, "PUT", "/api/session-project", body);
+}
+
+export async function createProject(p: Pairing, body: CreateProject): Promise<void> {
+  await send(p, "POST", "/api/projects", body);
+}
+
+export async function updateProject(p: Pairing, id: string, body: UpdateProject): Promise<void> {
+  await send(p, "PATCH", `/api/projects/${encodeURIComponent(id)}`, body);
+}
+
+/** The server moves the Group's sessions back to Unsorted. */
+export async function deleteProject(p: Pairing, id: string): Promise<void> {
+  await call(`${p.server}/api/projects/${encodeURIComponent(id)}`, { method: "DELETE", headers: auth(p.token) });
+}
+
+/** Where each target's delete would go and the size that decides it, measured as the delete measures it. */
+export const previewDelete = (p: Pairing, targets: SessionTarget[]) => send<DeletePreview>(p, "POST", "/api/session-delete/preview", { targets });

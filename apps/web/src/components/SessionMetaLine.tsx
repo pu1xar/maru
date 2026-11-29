@@ -16,7 +16,10 @@ import {
   metaOwner,
   moveTargets,
   movedKey,
+  RELOCATE_FAILED,
   relocateAction,
+  relocateTip,
+  rehomeDescription,
   retryWhileHeld,
   shouldFollowMove,
   type RelocateAction,
@@ -42,7 +45,6 @@ import { MiddleTruncate } from "./ui/middle-truncate";
 import { Spinner } from "./ui/spinner";
 import { toastManager } from "./ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
-import { plural } from "../lib/plural.ts";
 
 /**
  * The holder chip leaves first as the header (container `thread-header`) narrows; the state icons
@@ -61,7 +63,7 @@ const CHIP_ICON = "size-3 shrink-0 text-icon-muted";
 /** How long to wait before asking again while this server's run still holds the session. */
 const HELD_RETRY_MS = 250;
 
-const FAILED: Record<Relocation, string> = { account: "Could not move to another account", folder: "Could not change the working folder" };
+const FAILED = RELOCATE_FAILED;
 
 export function SessionMetaLine({ session }: { session: SessionSummary }) {
   const relocator = useRelocator(session);
@@ -192,7 +194,7 @@ function useRelocator(session: SessionSummary): Relocator {
         toastManager.add({
           type: "success",
           title: "Working folder changed",
-          description: `${shortPath(r.cwd)}, ${plural(r.cwdRewritten, "cwd line")} rewritten${r.subtreesLeft.length ? `, ${plural(r.subtreesLeft.length, "subfolder")} left` : ""}`,
+          description: rehomeDescription(r),
         });
         // A session off the list gets no /ws update, so its holders are handed the new summary.
         void refreshSessionSummary(s.key);
@@ -202,13 +204,7 @@ function useRelocator(session: SessionSummary): Relocator {
 
 // ---- Chips ----
 
-/** What the chip's tooltip says: the reason it cannot run, or what a click does. */
-function chipTip(action: RelocateAction, busy: boolean, what: Relocation): string {
-  if (busy) return what === "account" ? "Moving" : "Changing folder";
-  if (action.kind === "blocked") return action.reason;
-  if (what === "account") return action.kind === "close-first" ? "Close process and move to another account" : "Move to another account";
-  return action.kind === "close-first" ? "Close process and change working folder" : "Change working folder";
-}
+const chipTip = relocateTip;
 
 /** A line of the menu that is no item: why its items are off, or that it is still reading. */
 function MenuNote({ children }: { children: ReactNode }) {
@@ -326,60 +322,32 @@ function FolderChip({ session, relocator }: { session: SessionSummary; relocator
   const blocked = action.kind === "blocked";
   return (
     <>
-      <Menu
-        onOpenChange={(open) => {
-          if (!open) return;
-          // The list's folders as they are now; the menu reads them each time it opens.
-          setError(null);
-          fetchListedSessions().then(
-            (list) => setChoices(folderChoices(list, session.cwd)),
-            (e: unknown) => setError(describeError(e)),
-          );
-        }}
-      >
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <MenuTrigger
-                disabled={relocator.pending !== null}
-                render={<button type="button" aria-label={`Working folder ${path}, ${tip}`} className={cn(CHIP_BUTTON, "shrink")} />}
-              />
-            }
-          >
-            {busy ? <Spinner aria-hidden className="size-3 shrink-0" /> : <FolderIcon aria-hidden className={CHIP_ICON} />}
-            <FolderText path={path} />
-          </TooltipTrigger>
-          <TooltipPopup side="bottom">{fullTip}</TooltipPopup>
-        </Tooltip>
-        <MenuPopup align="start" className="max-w-[min(28rem,calc(100vw-2rem))] min-w-56">
-          <MenuGroup>
-            <MenuGroupLabel>{action.kind === "close-first" ? "Close process and change folder" : "Change working folder"}</MenuGroupLabel>
-            {blocked ? <MenuNote>{action.reason}</MenuNote> : null}
-            {choices === null ? (
-              <MenuNote>
-                {error ?? (
-                  <>
-                    <Spinner aria-hidden className="size-3" />
-                    Loading recent folders
-                  </>
-                )}
-              </MenuNote>
-            ) : (
-              choices.map((cwd) => (
-                <MenuItem key={cwd} disabled={blocked} onClick={() => relocator.rehome(cwd)}>
-                  <FolderIcon />
-                  <MiddleTruncate className="font-mono text-xs" value={shortPath(cwd)} />
-                </MenuItem>
-              ))
-            )}
-          </MenuGroup>
-          <MenuSeparator />
-          <MenuItem disabled={blocked} onClick={() => setBrowse((prev) => ({ seq: (prev?.seq ?? 0) + 1, open: true }))}>
-            <FolderSearchIcon />
-            Choose another folder
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
+      {/* The chip opens the folder dialog straight away (user request 2026-11-27); the recent folders
+          are inside it. A blocked move keeps the chip disabled and says why in the tooltip. */}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              disabled={relocator.pending !== null || blocked}
+              aria-label={`Working folder ${path}, ${tip}`}
+              className={cn(CHIP_BUTTON, "shrink")}
+              onClick={() => {
+                setError(null);
+                setBrowse((prev) => ({ seq: (prev?.seq ?? 0) + 1, open: true }));
+                fetchListedSessions().then(
+                  (list) => setChoices(folderChoices(list, session.cwd)),
+                  (e: unknown) => setError(describeError(e)),
+                );
+              }}
+            />
+          }
+        >
+          {busy ? <Spinner aria-hidden className="size-3 shrink-0" /> : <FolderIcon aria-hidden className={CHIP_ICON} />}
+          <FolderText path={path} />
+        </TooltipTrigger>
+        <TooltipPopup side="bottom">{fullTip}</TooltipPopup>
+      </Tooltip>
       {browse ? (
         <FolderBrowseDialog
           key={browse.seq}

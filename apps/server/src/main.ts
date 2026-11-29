@@ -117,6 +117,7 @@ const index = new SessionIndex((s) => ({
   position: s.parentKey ? null : projects.ensurePosition(s.provider, s.id, s.updatedAt),
   pinPosition: s.parentKey ? null : projects.pinOf(s.provider, s.id),
   archivedAt: s.parentKey ? null : projects.archivedOf(s.provider, s.id),
+  archivePosition: s.parentKey ? null : projects.archivePositionOf(s.provider, s.id),
 }));
 const view = new VisibleIndex(index, chosen);
 const reannotate = (keys: string[]) => {

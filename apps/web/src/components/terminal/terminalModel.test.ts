@@ -7,7 +7,6 @@ import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "
 import { deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic.ts";
 import {
   agentDoneLine,
-  backgroundHintText,
   bashGroupKind,
   boxTable,
   changeSummary,
@@ -283,6 +282,8 @@ test("tables are boxed with centered headers (measured markdown)", () => {
 test("model labels and the progress parenthesis", () => {
   assert.equal(modelLabel("claude-haiku-4-5"), "Haiku 4.5");
   assert.equal(modelLabel("claude-opus-5-5-20261101"), "Opus 5.5");
+  assert.equal(modelLabel("claude-mythos-5-2"), "Mythos 5.2");
+  assert.equal(modelLabel("mythos"), "Mythos");
   assert.equal(modelLabel("haiku"), "Haiku");
   assert.equal(modelLabel("claude-opus-4-6[1m]"), "Opus 4.6 (1M context)", "the CLI's name for a 1M run");
   const wide = { state: { model: "claude-opus-4-6", oneMillion: true }, tokenUsage: { usedTokens: 34_000, maxTokens: 1_000_000 } } as unknown as Parameters<typeof statusParts>[0];
@@ -395,8 +396,6 @@ test("a goal notice shows its reason (the folded body) in the transcript view, a
 test("Codex model ids keep their own spelling; Claude ids and aliases get the CLI's name", () => {
   assert.equal(modelLabel("gpt-6-luna"), "gpt-6-luna");
   assert.equal(modelLabel("gpt-6.1-sol"), "gpt-6.1-sol");
-  assert.equal(modelLabel("claude-haiku-4-5-20251001"), "Haiku 4.5");
-  assert.equal(modelLabel("opus"), "Opus");
 });
 
 test("the status line leaves out the HEAD a folder outside git records", () => {
@@ -488,9 +487,4 @@ test("a running Bash call and a running Agent call that is not background carry 
   const record = (id: string, over: Record<string, unknown>) => ({ id, status: "running", background: false, ...over }) as never;
   assert.deepEqual(offerOf(blocksOf([agent("t:tool:a3")], { subagents: [record("t:tool:a3", { background: true })] })), [], "a background agent");
   assert.deepEqual(offerOf(blocksOf([agent("t:tool:a4")], { subagents: [record("t:tool:a4", { workflow: { name: "w", agents: [] } })] })), [], "a workflow");
-});
-
-test("the hint is the CLI's wording with the key as this screen names it", () => {
-  assert.equal(backgroundHintText("ctrl+b"), "(ctrl+b to run in background)");
-  assert.equal(backgroundHintText("ctrl+shift+b"), "(ctrl+shift+b to run in background)");
 });

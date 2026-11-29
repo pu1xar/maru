@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { historyPrelude, joinCommands, LIST_FORMAT, newShellId, paneCommand, parseSessionList, serverOptionCommands, shellEnv } from "./tmux.ts";
+import { historyPrelude, joinCommands, LIST_FORMAT, newShellId, parseSessionList, shellEnv } from "./tmux.ts";
 import { isShellId } from "@maru/shared";
 
 const US = "\x1f";
@@ -38,14 +38,9 @@ test("the shell environment keeps a login's basics and drops the web server's ow
   assert.equal(shellEnv({ LANG: "ko_KR.UTF-8" }, { home: "/h", name: "n", shell: "/bin/sh" }).LANG, "ko_KR.UTF-8");
 });
 
-test("ids, the pane command and the joined options", () => {
+test("ids and the joined options", () => {
   const id = newShellId();
   assert.ok(isShellId(id), id);
   assert.equal(newShellId(Buffer.alloc(12, 0)), "sh-aaaaaaaaaaaa");
-  assert.deepEqual(paneCommand("/bin/zsh"), ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE", "/bin/zsh", "-l"]);
   assert.deepEqual(joinCommands([["a", "1"], ["b"]]), ["a", "1", ";", "b"]);
-  const flat = serverOptionCommands().map((c) => c.join(" "));
-  for (const want of ["set-option -g status off", "set-option -g prefix None", "set-option -s escape-time 0", "set-option -s terminal-overrides[0] xterm*:smcup@:rmcup@"]) {
-    assert.ok(flat.includes(want), want);
-  }
 });

@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MAC_SWAP_SCRIPT, macBundleOf, macInPlaceProblem, macRelaunchArgs, nsisArgs } from "./install.ts";
+import { MAC_SWAP_SCRIPT, macBundleOf, macInPlaceProblem, macRelaunchArgs } from "./install.ts";
 
 test("mac bundle: found from the executable, and refused where it cannot be replaced", () => {
   assert.equal(macBundleOf("/Applications/maru.app/Contents/MacOS/maru"), "/Applications/maru.app");
@@ -25,11 +25,6 @@ test("mac relaunch: the app's own settings and options, never a deep link or the
       { MARU_DESKTOP_USER_DATA: "/tmp/ud", MARU_DESKTOP_SHOW_INACTIVE: "1", HOME: "/Users/x", MARU_STATE: "/x" }),
     ["-g", "--env", "MARU_DESKTOP_USER_DATA=/tmp/ud", "--env", "MARU_DESKTOP_SHOW_INACTIVE=1", t, "--args", "--use-mock-keychain"],
   );
-});
-
-test("nsis: electron-updater's silent install arguments", () => {
-  assert.deepEqual(nsisArgs(true), ["--updated", "/S", "--force-run"]);
-  assert.deepEqual(nsisArgs(false), ["--updated", "/S"]);
 });
 
 test("mac swap script: waits for the app to exit, swaps the bundle, keeps the old one on failure", { skip: process.platform !== "darwin" }, async () => {

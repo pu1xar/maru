@@ -76,6 +76,11 @@ export function otherViewsHint(view: ManageView, counts: Record<ManageView, numb
   return others.length ? `No matches here. ${others.join(", ")}` : null;
 }
 
+/** The noun a view's count is of: `sessions`, `locked sessions`, `orphans`, `subagents`, `workflows`. */
+export function viewNoun(view: ManageView): string {
+  return view === "all" ? "sessions" : view === "locked" ? "locked sessions" : view;
+}
+
 /** What a delete of these rows calls them: orphans are leftover files, not sessions. */
 export function bulkNoun(rows: readonly ManageRow[]): "session" | "orphan" {
   return rows.length > 0 && rows.every((r) => r.kind === "orphan") ? "orphan" : "session";
@@ -83,25 +88,70 @@ export function bulkNoun(rows: readonly ManageRow[]): "session" | "orphan" {
 
 /**
  * A row of the session level: a session (in the user's list or not), or an orphan (leftovers whose
- * session is gone, shown with a warning mark as the dashboard showed them).
+ * session is gone, shown with a warning mark as the dashboard showed them). A session's `bytes` is
+ * the size a delete weighs against the trash threshold (`sessionBytes`), so the Size column, the
+ * size filter and the sort say what the delete rule reads; null while the session's own size is not
+ * known. A row built without it (the Android app's) reads the index's own size.
  */
 export type ManageRow =
-  | { kind: "session"; key: string; session: SessionSummary; inList: boolean }
+  | { kind: "session"; key: string; session: SessionSummary; inList: boolean; bytes?: number | null }
   | { kind: "orphan"; key: string; orphan: OrphanSession };
 
 /**
+ * The size a delete of `s` weighs, as the server measures it: a Claude session's transcript and its
+ * subtrees in every account (`subtreeBytes` by session id, from `GET /api/session-units/all`), a
+ * Codex thread's rollout and its subagent threads' (`familyBytes`, the sizes of those threads).
+ * Before the subtrees are read, a Claude session counts its transcript alone.
+ */
+export function sessionBytes(s: SessionSummary, subtreeBytes: Readonly<Record<string, number>> | null, familyBytes: number): number | null {
+  if (s.sizeBytes === null) return null;
+  if (s.provider === "codex") return s.sizeBytes + familyBytes;
+  return s.sizeBytes + (subtreeBytes?.[s.id] ?? 0);
+}
+
+/**
  * Top-level sessions in the list and outside it, one row per key (the listed copy wins: /ws keeps
- * it current), then the orphans. Subagent threads (`parentKey`) stay with their parent.
+ * it current), then the orphans. Subagent threads (`parentKey`) stay with their parent and add their
+ * size to it (`sessionBytes`).
  */
 export function sessionLevelRows(
   listed: Iterable<SessionSummary>,
   candidates: Iterable<SessionSummary>,
   orphans: Iterable<OrphanSession>,
+  subtreeBytes: Readonly<Record<string, number>> | null = null,
 ): ManageRow[] {
+  const listedAll = [...listed];
+  const candidatesAll = [...candidates];
+  const all = new Map<string, SessionSummary>();
+  for (const s of listedAll) all.set(s.key, s);
+  for (const s of candidatesAll) if (!all.has(s.key)) all.set(s.key, s);
+  const children = new Map<string, SessionSummary[]>();
+  for (const s of all.values()) {
+    if (!s.parentKey) continue;
+    const list = children.get(s.parentKey) ?? [];
+    list.push(s);
+    children.set(s.parentKey, list);
+  }
+  const familyBytes = (s: SessionSummary, seen: Set<string>): number => {
+    let n = 0;
+    for (const c of children.get(s.key) ?? []) {
+      if (seen.has(c.key)) continue;
+      seen.add(c.key);
+      n += (c.sizeBytes ?? 0) + familyBytes(c, seen);
+    }
+    return n;
+  };
+  const make = (s: SessionSummary, inList: boolean): ManageRow => ({
+    kind: "session",
+    key: s.key,
+    session: s,
+    inList,
+    bytes: sessionBytes(s, subtreeBytes, s.provider === "codex" ? familyBytes(s, new Set([s.key])) : 0),
+  });
   const rows = new Map<string, ManageRow>();
-  for (const s of listed) if (!s.parentKey) rows.set(s.key, { kind: "session", key: s.key, session: s, inList: true });
-  for (const s of candidates) {
-    if (!s.parentKey && !rows.has(s.key)) rows.set(s.key, { kind: "session", key: s.key, session: s, inList: false });
+  for (const s of listedAll) if (!s.parentKey) rows.set(s.key, make(s, true));
+  for (const s of candidatesAll) {
+    if (!s.parentKey && !rows.has(s.key)) rows.set(s.key, make(s, false));
   }
   for (const o of orphans) {
     const key = `orphan:${o.provider}:${o.account}:${o.id}`;
@@ -117,7 +167,8 @@ export const rowId = (r: ManageRow): string => (r.kind === "session" ? r.session
 export const rowName = (r: ManageRow): string | null => (r.kind === "session" ? displayName(r.session) : null);
 /** The working folder, or the orphan's first leftover path. */
 export const rowPath = (r: ManageRow): string | null => (r.kind === "session" ? r.session.cwd : (r.orphan.paths[0] ?? null));
-export const rowSize = (r: ManageRow): number | null => (r.kind === "session" ? r.session.sizeBytes : r.orphan.sizeBytes);
+/** The size a delete weighs (sessionBytes), or the orphan's leftover files. */
+export const rowSize = (r: ManageRow): number | null => (r.kind === "session" ? (r.bytes === undefined ? r.session.sizeBytes : r.bytes) : r.orphan.sizeBytes);
 export const rowUpdated = (r: ManageRow): number => (r.kind === "session" ? r.session.updatedAt : r.orphan.updatedAt);
 export const rowLocked = (r: ManageRow): boolean => (r.kind === "session" ? r.session.locked === true : r.orphan.locked);
 /** A process holds it: a session that is not closed, an orphan whose id a live process registered. */
@@ -140,8 +191,9 @@ export function inView(r: ManageRow, view: ManageView): boolean {
 }
 
 /**
- * The selected rows a delete takes: those shown on the page and deletable. A row the search, a
- * facet or the page hides is not taken, and `pruneSelection` drops it from the selection.
+ * The selected rows a delete takes: those among `shown` (every row the view, search and filter
+ * match, on any page) that are deletable. A row the search, a facet or the view hides is not
+ * taken, and `pruneSelection` drops it from the selection.
  */
 export function visibleSelection(shown: readonly ManageRow[], selected: ReadonlySet<string>): ManageRow[] {
   return shown.filter((r) => selected.has(r.key) && rowDeletable(r));
@@ -265,6 +317,11 @@ export function filterOfFields(query: string, fields: FilterFields): ManageFilte
 export function unitGroupKey(account: string, id: string): string {
   return `${account}:${id}`;
 }
+
+/** One unit's key, for selection and row lookup. */
+export const unitKey = (u: UnitRow): string => `${u.account}:${u.id}:${u.kind}:${u.unitId}`;
+/** A unit's delete is refused while its session is open. */
+export const unitDeletable = (u: UnitRow): boolean => !u.open;
 
 /**
  * A unit row under the filter; `parent` narrows to one session (`account:id`). The list facet does
@@ -407,20 +464,29 @@ export function pagerItems(page: number, pages: number): Array<number | null> {
 
 // ---- Bulk writes ----
 
-export type BulkResult<T, R> = { item: T; ok: true; value: R } | { item: T; ok: false; error: string };
+export type BulkResult<T, R> =
+  | { item: T; ok: true; value: R }
+  | { item: T; ok: false; error: string; /** Left unrun because the run was stopped. */ skipped?: boolean };
 
 /**
  * Runs `fn` on each item in turn (the server's management calls take one session each, and
  * several at once would race on the same files). A failure is recorded and the next item runs.
+ * When `shouldStop` turns true the item running finishes and every item after it is recorded as
+ * skipped, so the result still has one entry per item.
  */
 export async function runSequential<T, R>(
   items: readonly T[],
   fn: (item: T) => Promise<R>,
   describe: (error: unknown) => string,
   onProgress?: (results: ReadonlyArray<BulkResult<T, R>>) => void,
+  shouldStop?: () => boolean,
 ): Promise<Array<BulkResult<T, R>>> {
   const results: Array<BulkResult<T, R>> = [];
   for (const item of items) {
+    if (shouldStop?.()) {
+      results.push({ item, ok: false, error: "Skipped, stopped before this item", skipped: true });
+      continue;
+    }
     try {
       results.push({ item, ok: true, value: await fn(item) });
     } catch (error) {
@@ -428,6 +494,7 @@ export async function runSequential<T, R>(
     }
     onProgress?.(results);
   }
+  onProgress?.(results);
   return results;
 }
 
@@ -445,7 +512,10 @@ export function dayEnd(value: string): number | null {
   return dayStart(value) === null ? null : new Date(`${value}T23:59:59.999`).getTime();
 }
 
-// ---- Delete size and unit names ----
+// ---- Delete size (the Android app's) and unit names ----
+
+// The two functions below are read by the Android app, which weighs one session's delete itself;
+// the web asks the server (`POST /api/session-delete/preview`).
 
 /** Whether a delete's size needs the session's subtree read: a Claude session the transcript's own size does not settle. */
 export function needsSubtreeBytes(s: SessionSummary): boolean {

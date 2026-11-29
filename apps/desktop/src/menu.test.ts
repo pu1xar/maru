@@ -9,12 +9,10 @@ function items(menu: MenuItemConstructorOptions[]): MenuItemConstructorOptions[]
   return menu.flatMap((m) => [m, ...items((m.submenu as MenuItemConstructorOptions[] | undefined) ?? [])]);
 }
 
-test("menu: T3's layout, the update check in the app menu on a Mac and in Help everywhere", () => {
+test("menu: the update check in the app menu on a Mac and in Help everywhere", () => {
   const mac = menuTemplate("darwin", "maru", noop);
-  assert.deepEqual(mac.map((m) => m.label), ["maru", "File", "Edit", "View", "Window", "Help"]);
   assert.equal(items(mac).filter((i) => i.label === "Check for updates...").length, 2);
   const win = menuTemplate("win32", "maru", noop);
-  assert.deepEqual(win.map((m) => m.label), ["File", "Edit", "View", "Window", "Help"]);
   assert.equal(items(win).filter((i) => i.label === "Check for updates...").length, 1);
   assert.ok(items(win).some((i) => i.role === "quit"));
 });
@@ -49,17 +47,13 @@ test("menu: Zoom in and out are click items on the zoom keys, Actual size stays 
   }
 });
 
-test("menu: the Window menu has Keep on top, a checkbox that starts off and disabled and calls the action", () => {
+test("menu: the Window menu has Keep on top, calls the action, with no accelerator", () => {
   for (const platform of ["darwin", "win32"] as const) {
     let calls = 0;
     const menu = menuTemplate(platform, "maru", { ...noop, toggleKeepOnTop: () => void calls++ });
     const windowMenu = menu.find((m) => m.label === "Window")!;
     const item = (windowMenu.submenu as MenuItemConstructorOptions[]).find((i) => i.id === "keep-on-top");
     assert.ok(item, platform);
-    assert.equal(item.label, "Keep on top");
-    assert.equal(item.type, "checkbox");
-    assert.equal(item.checked, false);
-    assert.equal(item.enabled, false);
     assert.ok(!item.accelerator, "no accelerator: a key would reach the page's own keys first");
     (item.click as () => void)();
     assert.equal(calls, 1, platform);

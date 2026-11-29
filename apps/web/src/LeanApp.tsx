@@ -8,6 +8,8 @@ import type { SessionSummary } from "@maru/shared";
 import { PinIcon, PowerIcon } from "lucide-react";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 
+import { HEADER_GROUP_CLASS } from "~/lib/headerControls.logic";
+import { cn } from "~/lib/utils";
 import { Button } from "./components/ui/button";
 import { Spinner } from "./components/ui/spinner";
 import { Empty, EmptyHeader, EmptyTitle } from "./components/ui/empty";
@@ -100,13 +102,13 @@ export function LeanApp() {
                       }
                 }
                 headerActions={
-                  <div className="-me-[calc(var(--workspace-gutter-end)-var(--workspace-controls-right)-1px)] flex shrink-0 items-center gap-0.5">
+                  <div className={cn("-me-[calc(var(--workspace-gutter-end)-var(--workspace-controls-right)-1px)]", HEADER_GROUP_CLASS)}>
                     {session.owner === "ui" && session.status !== "running" && session.status !== "waiting-input" && !session.backgroundTasks ? (
                       <Tooltip>
                         <TooltipTrigger
                           render={
                             <Button
-                              size="icon-xs"
+                              size="chrome"
                               variant="ghost-muted"
                               aria-label="Close process"
                               onClick={() => socketHub().send({ type: "thread.close", threadId: session.key })}
@@ -163,7 +165,7 @@ function KeepOnTopPin() {
         render={
           <Button
             data-keep-on-top={on ? "on" : "off"}
-            size="icon-xs"
+            size="chrome"
             variant={on ? "secondary" : "ghost-muted"}
             aria-label="Keep on top"
             aria-pressed={on}

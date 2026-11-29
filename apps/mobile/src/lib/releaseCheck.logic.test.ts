@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isNewerVersion,
-  latestReleaseUrl,
   parseLatestRelease,
   parseReleaseVersion,
   releaseCheckDue,
-  releaseHeadline,
   releasesRepoOf,
   releaseTarget,
   releaseToOffer,
@@ -58,10 +56,6 @@ test("the releases repository comes from the APK's own config", () => {
   assert.equal(releasesRepoOf(null), null);
 });
 
-test("the endpoint is the repository's latest release", () => {
-  assert.equal(latestReleaseUrl("example/maru"), "https://api.github.com/repos/example/maru/releases/latest");
-});
-
 test("a release response gives the version, page and the .apk asset", () => {
   assert.deepEqual(parseLatestRelease(release), {
     version: "0.1.60",
@@ -100,7 +94,6 @@ test("the release is offered only when newer than the installed APK", () => {
   assert.equal(releaseToOffer(latest, "0.1.61"), null);
   assert.equal(releaseToOffer(latest, null), null);
   assert.equal(releaseToOffer(null, "0.1.1"), null);
-  assert.equal(releaseHeadline(latest!), "maru 0.1.60 is available");
 });
 
 test("a foreground return checks again after a day", () => {

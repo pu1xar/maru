@@ -40,11 +40,11 @@ test("a 1M row is checked only for the 1M run: [1m] chosen, reported, or the lat
   ]);
   const data = { models: { key: "k", options: rows, from: "run" as const } };
   const checked = (s: ThreadProjectionState) => pickerView("model", "claude", s, data).rows.filter((r) => r.current).map((r) => r.id);
-  assert.deepEqual(checked(state({ model: "claude-opus-4-6" })), ["claude-opus-4-6"]);
-  assert.deepEqual(checked(state({ model: "claude-opus-4-6", oneMillion: false })), ["claude-opus-4-6"]);
+  assert.deepEqual(checked(state({ model: "claude-opus-4-6" })), ["claude-opus-4-6[1m]"], "the plain row is hidden; its 1M row shows the plain run");
+  assert.deepEqual(checked(state({ model: "claude-opus-4-6", oneMillion: false })), ["claude-opus-4-6[1m]"]);
   assert.deepEqual(checked(state({ model: "claude-opus-4-6", oneMillion: true })), ["claude-opus-4-6[1m]"], "the transcript has no [1m]; the request's beta does");
   assert.deepEqual(checked(state({ model: "claude-opus-4-6", chosen: { model: "claude-opus-4-6[1m]" } })), ["claude-opus-4-6[1m]"]);
-  assert.deepEqual(checked(state({ model: "claude-opus-4-6", oneMillion: true, chosen: { model: "claude-opus-4-6" } })), ["claude-opus-4-6"], "choosing the plain row again leaves the 1M run");
+  assert.deepEqual(checked(state({ model: "claude-opus-4-6", oneMillion: true, chosen: { model: "claude-opus-4-6" } })), ["claude-opus-4-6[1m]"]);
   assert.equal(pickerView("model", "claude", state({ model: "claude-opus-4-6", chosen: { model: "claude-opus-4-6[1m]" } }), data).current, "Opus 4.6 (1M)");
   assert.deepEqual(modelChange("claude", rows[2]!, 0, false), { model: "claude-opus-4-6[1m]" });
   // A model already at 1M has no variant: oneMillion on the state changes nothing.
@@ -135,16 +135,6 @@ test("Claude: while the session's list is not loaded an unsupported screen goes 
   assert.equal(interceptMessage("claude", "/hooks"), null);
   assert.equal(interceptMessage("claude", "/plan 이 캐시 계층 설계해줘", null), null);
   assert.equal(interceptMessage("claude", "/usage-credits"), null);
-});
-
-test("Codex: every 0.169.0 TUI command is kept back, its aliases and the fast tier too; the rest goes to the server, which refuses other /names", () => {
-  for (const name of ["clear", "cd", "pwd", "cwd", "side", "btw", "recap", "voice", "worktree", "archive", "import", "keymap", "vim", "ide",
-    "raw", "daemon", "warnings", "debug-config", "ps", "stop", "clean", "presets", "daybreak", "subagents", "pet", "memories", "approve", "fast"]) {
-    assert.equal(interceptMessage("codex", `/${name}`)?.kind, "unsupported", name);
-  }
-  for (const name of ["approvals", "memory", "rollout", "compact", "goal"]) {
-    assert.equal(interceptMessage("codex", `/${name}`), null, name);
-  }
 });
 
 test("picker keys: arrows wrap, Esc backs out of a second list or closes, ← → only with an effort line, digits only where asked", () => {

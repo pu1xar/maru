@@ -3,7 +3,7 @@
 // and that is what the UI shows. The reads (candidates, trash, units, orphans, accounts) serve the
 // dialogs and the settings screen, which read again after their own writes.
 import type {
-  AccountInfo, AllUnits, ArchiveSession, AssignSession, ChooseSession, CreateProject, DeleteOrphanResult, DeleteSessionResult, DeleteUnit,
+  AccountInfo, AllUnits, ArchiveOrder, ArchiveSession, AssignSession, ChooseSession, CreateProject, DeleteOrphanResult, DeletePreview, DeleteSessionResult, DeleteUnit,
   DeleteUnitResult, FolderCompletion, ImportGroupFolds, SetGroupFolded, ListSessionsResponse, MoveSession, MoveSessionResult, OrphanList, PinSession, PinSessions, PlaceSessions, PurgeTrashResult, RehomeSession,
   RehomeSessionResult, RenameSession, RenameSessionResult, RestoreTrashResult, ResumeCommand, ResumeSessionWorkflow, ResumeSessionWorkflowResult,
   SessionCandidates, SessionSummary, SessionTarget, SessionUnits, StopSessionAgent, TrashList, UpdateProject,
@@ -101,6 +101,11 @@ export function archiveSession(body: ArchiveSession): Promise<void> {
   return call("PUT", "/api/session-archive", body);
 }
 
+/** Puts sessions into 보관함 in this order, top first (archiving the ones not there yet); the list follows over /ws. */
+export function orderArchive(body: ArchiveOrder): Promise<void> {
+  return call("PUT", "/api/session-archive-order", body);
+}
+
 /** Add a session to the list (chosen: true) or take it out. */
 /** Folds or unfolds one sidebar folder for every client (DESIGN.md 6v); the server's `foldedGroups` message follows. */
 export function setGroupFolded(body: SetGroupFolded): Promise<void> {
@@ -141,6 +146,11 @@ export async function renameSession(body: RenameSession): Promise<RenameSessionR
 /** Over 1MB the session goes to the trash, otherwise it is removed for good. */
 export async function deleteSession(body: SessionTarget): Promise<DeleteSessionResult> {
   return (await request("POST", "/api/session-delete", body)) as DeleteSessionResult;
+}
+
+/** Where each target's delete would go and the size that decides it, read as the delete reads it. */
+export async function previewDelete(targets: SessionTarget[]): Promise<DeletePreview> {
+  return (await request("POST", "/api/session-delete/preview", { targets })) as DeletePreview;
 }
 
 export async function listTrash(): Promise<TrashList> {

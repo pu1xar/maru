@@ -4,7 +4,7 @@
 // (DESIGN.md 6i) and the meta line under the title (account, folder, holder; SessionMetaLine.tsx,
 // DESIGN.md 6l) are maru's own. Whether this view can send is said in the composer's place
 // (ThreadComposer); the header says no sentence about it.
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import type { SessionSummary, ThreadSnapshot } from "@maru/shared";
 import { CircleAlertIcon, MessageSquareTextIcon, SquareTerminalIcon, TerminalIcon, WifiOffIcon } from "lucide-react";
 
@@ -13,6 +13,7 @@ import {
   useBackgroundKey, useForegroundCalls, type BackgroundOffer,
 } from "~/lib/backgroundTasks";
 import { userHistory } from "~/lib/composerHistory.logic";
+import { HEADER_BOX_CLASS, HEADER_GROUP_CLASS, HEADER_ICON_CLASS } from "~/lib/headerControls.logic";
 import { useServerDown } from "~/lib/serverDown";
 import { takePendingFind } from "~/lib/pendingFind";
 import { sendQueuedNow } from "~/lib/queuedMessages";
@@ -121,7 +122,15 @@ export function ThreadView({
   const { state, loadOlder, loadOlderUntil } = useThread(threadId);
   const serverDown = useServerDown();
   const snapshot = state.snapshot;
-  const composerHistory = useMemo(() => userHistory(snapshot), [snapshot]);
+  // The same list keeps its identity across streaming updates, so the memoized composer below stays put.
+  const historyRef = useRef<string[]>([]);
+  const composerHistory = useMemo(() => {
+    const next = userHistory(snapshot);
+    const prev = historyRef.current;
+    if (next.length === prev.length && next.every((text, i) => text === prev[i])) return prev;
+    historyRef.current = next;
+    return next;
+  }, [snapshot]);
   // A banner above the timeline (the three below) turns its top fade off, as in T3's ChatView.
   const timelineTopBanner = (serverDown && !!snapshot) || !!state.removed || (!!state.error && !!snapshot);
   const [gutter] = useState(timelineGutterWidth);
@@ -136,7 +145,7 @@ export function ThreadView({
       return [...updated, { threadId: childThreadId, title: subagent?.title ?? subagent?.prompt ?? null }];
     });
   };
-  const popTo = (depth: number) => setStack((prev) => prev.slice(0, depth));
+  const popTo = useCallback((depth: number) => setStack((prev) => prev.slice(0, depth)), []);
 
   // Ctrl+B and the "백그라운드로" buttons send foreground Bash and Agent calls to the background
   // (lib/backgroundTasks.ts, DESIGN.md 4.5): the session's own thread only, never a subagent's.
@@ -158,15 +167,18 @@ export function ThreadView({
   // A switch hands the keyboard to the new view's input (the terminal input takes it when it
   // mounts; the chat composer is here at once). A field elsewhere keeps it.
   const composerHostRef = useRef<HTMLDivElement | null>(null);
-  const setMode = (next: ViewMode) => {
-    setViewMode(next);
-    if (next !== "chat") return;
-    requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && active !== document.body && active.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
-      composerHostRef.current?.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)")?.focus({ preventScroll: true });
-    });
-  };
+  const setMode = useCallback(
+    (next: ViewMode) => {
+      setViewMode(next);
+      if (next !== "chat") return;
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active !== document.body && active.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
+        composerHostRef.current?.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)")?.focus({ preventScroll: true });
+      });
+    },
+    [setViewMode],
+  );
   // mod+alt+T switches chat and terminal (mod+B and mod+alt+B are the sidebar and the right panel).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -227,10 +239,11 @@ export function ThreadView({
   const currentTitle =
     stack.length === 0 ? rootTitle : snapshot?.title || stack.at(-1)?.title || "subagent";
 
-  return (
-    <WindowKeysContext value={windowKeys}>
-    <BackgroundOfferContext value={backgroundOffer}>
-      {/* No bottom border: the timeline fades out under the header instead (T3 ChatView, CP-11). */}
+  // The header and the composer are memoized elements: a streaming update changes the snapshot
+  // only, so React skips both and re-renders the timeline alone.
+  const header = useMemo(
+    () => (
+      // No bottom border: the timeline fades out under the header instead (T3 ChatView, CP-11).
       <PaneHeader className={HEADER_CONTAINER} data-zoom-area={zoomArea} data-zoom-key={zoomKey}>
         {session.provider === "claude" ? (
           <ClaudeAI aria-hidden className="size-4 shrink-0 @max-[21rem]/thread-header:hidden" />
@@ -255,10 +268,40 @@ export function ThreadView({
           </WorkspaceBreadcrumb>
           <SessionMetaLine session={session} />
         </div>
-        <SessionStateIcons session={session} />
-        <ViewModeToggle mode={mode} onChange={setMode} />
-        {headerActions}
+        {/* One group: the state icon, the view toggle and the pane's actions share a box size and a gap. */}
+        <div data-header-controls="" className={HEADER_GROUP_CLASS}>
+          <SessionStateIcons session={session} />
+          <ViewModeToggle mode={mode} onChange={setMode} />
+          {headerActions}
+        </div>
       </PaneHeader>
+    ),
+    [session, rootTitle, stack, currentTitle, popTo, mode, setMode, headerActions, headerDrag, zoomArea, zoomKey],
+  );
+  const isSubagent = stack.length > 0;
+  // The run moves `mainLeafUuid` on every write, which the composer never reads; an equal cache
+  // reading keeps its object too.
+  const threadState = useShallowStable(isSubagent ? null : snapshot?.state ?? null, COMPOSER_IGNORED_STATE);
+  const promptCache = useShallowStable(isSubagent ? null : snapshot?.tokenUsage?.promptCache ?? null);
+  const openParent = useCallback(() => popTo(stack.length - 1), [popTo, stack.length]);
+  const composer = useMemo(
+    () => (
+      <ThreadComposer
+        session={session}
+        threadState={threadState}
+        promptCache={promptCache}
+        isSubagent={isSubagent}
+        history={composerHistory}
+        onOpenParent={isSubagent ? openParent : undefined}
+      />
+    ),
+    [session, threadState, promptCache, isSubagent, composerHistory, openParent],
+  );
+
+  return (
+    <WindowKeysContext value={windowKeys}>
+    <BackgroundOfferContext value={backgroundOffer}>
+      {header}
       {/* The conversation text size (Settings, Appearance) applies inside; `contents` adds no box. */}
       <div data-chat-text="" data-zoom-area={zoomArea} data-zoom-key={zoomKey} className="contents">
       <div
@@ -313,20 +356,39 @@ export function ThreadView({
       </div>
       {mode === "chat" ? (
         <div ref={composerHostRef} className="contents">
-          <ThreadComposer
-            session={session}
-            threadState={stack.length > 0 ? null : snapshot?.state ?? null}
-            promptCache={stack.length > 0 ? null : snapshot?.tokenUsage?.promptCache ?? null}
-            isSubagent={stack.length > 0}
-            history={composerHistory}
-            onOpenParent={stack.length > 0 ? () => popTo(stack.length - 1) : undefined}
-          />
+          {composer}
         </div>
       ) : null}
       </div>
     </BackgroundOfferContext>
     </WindowKeysContext>
   );
+}
+
+/** Thread state fields the composer does not read: a change in them alone keeps the earlier state. */
+const COMPOSER_IGNORED_STATE: ReadonlySet<string> = new Set(["mainLeafUuid"]);
+
+/**
+ * `value`, or the earlier one while every own field but `ignore`d ones is the same (Object.is), so a
+ * memoized child keeps its props.
+ */
+function useShallowStable<T extends object | null>(value: T, ignore?: ReadonlySet<string>): T {
+  const ref = useRef(value);
+  const prev = ref.current;
+  if (prev !== value && !shallowSame(prev, value, ignore)) ref.current = value;
+  return ref.current;
+}
+
+function shallowSame(a: object | null, b: object | null, ignore?: ReadonlySet<string>): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
+    if (ignore?.has(k)) continue;
+    if (!Object.is(x[k], y[k])) return false;
+  }
+  return true;
 }
 
 function ThreadBreadcrumb({
@@ -435,7 +497,7 @@ function ViewModeToggle({ mode, onChange }: { mode: ViewMode; onChange: (mode: V
           <Button
             data-view-mode-toggle=""
             data-view-mode={mode}
-            size="icon-xs"
+            size="chrome"
             variant="ghost"
             aria-label={label}
             className="shrink-0"
@@ -443,7 +505,7 @@ function ViewModeToggle({ mode, onChange }: { mode: ViewMode; onChange: (mode: V
           />
         }
       >
-        {chat ? <MessageSquareTextIcon aria-hidden className="size-3.5" /> : <SquareTerminalIcon aria-hidden className="size-3.5" />}
+        {chat ? <MessageSquareTextIcon aria-hidden className={HEADER_ICON_CLASS} /> : <SquareTerminalIcon aria-hidden className={HEADER_ICON_CLASS} />}
       </TooltipTrigger>
       <TooltipPopup side="bottom">
         {label} ({MODE_SHORTCUT_LABEL})
@@ -471,11 +533,19 @@ function SessionStateIcons({ session }: { session: SessionSummary }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <span role="img" aria-label={label} className={cn("inline-flex shrink-0 items-center gap-1.5", !top && OWNER_FOLDED_CLASS)} />
+          <span role="img" aria-label={label} className={cn(HEADER_GROUP_CLASS, !top && OWNER_FOLDED_CLASS)} />
         }
       >
-        {terminalHeld ? <TerminalIcon aria-hidden className={cn("size-3.5 text-secondary-label", OWNER_FOLDED_CLASS)} /> : null}
-        {top ? <top.icon aria-hidden className={cn("size-3.5", top.className)} /> : null}
+        {terminalHeld ? (
+          <span className={cn(HEADER_BOX_CLASS, OWNER_FOLDED_CLASS)}>
+            <TerminalIcon aria-hidden className={cn(HEADER_ICON_CLASS, "text-secondary-label")} />
+          </span>
+        ) : null}
+        {top ? (
+          <span className={HEADER_BOX_CLASS}>
+            <top.icon aria-hidden className={cn(HEADER_ICON_CLASS, top.className)} />
+          </span>
+        ) : null}
       </TooltipTrigger>
       <TooltipPopup side="bottom">{label}</TooltipPopup>
     </Tooltip>

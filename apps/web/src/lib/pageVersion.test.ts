@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PAGE_VERSION, reloadSuggested } from "./pageVersion.ts";
-
-test("no build define under node", () => {
-  assert.equal(PAGE_VERSION, null);
-});
+import { reloadSuggested } from "./pageVersion.ts";
 
 test("a release page asks for a reload when the server runs another version", () => {
   assert.equal(reloadSuggested("0.1.52", { version: "0.1.60" }), true);

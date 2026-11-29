@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { MobileApkInfo, MobileAppInfo } from "@maru/shared";
-import { INSTALL_HEADLINE, installDetail, installStatus } from "./apkUpdate.logic.ts";
+import { installDetail, installStatus } from "./apkUpdate.logic.ts";
 
 const OLD = "aa6390ac5d286596e63a7ed51fdd5ae69fd5b89c";
 const NEW = "ae6cebc21ac3745fee382337f17711dd2de2b09d";
@@ -37,10 +37,7 @@ test("nothing is claimed while the server's answer or this app's runtime is miss
   assert.deepEqual(installStatus(info(apk(NEW), update(NEW)), null), { kind: "unknown" });
 });
 
-test("the notice names the version and size, and the no-APK case", () => {
-  assert.equal(INSTALL_HEADLINE, "A new app version needs a new install");
+test("the notice names the version and size", () => {
   assert.equal(installDetail(installStatus(info(apk(NEW), update(NEW)), OLD)), "maru 0.1.374, 90.0 MB. Download it, then open the file to install");
   assert.equal(installDetail(installStatus(info(apk(NEW, null), update(NEW)), OLD)), "The new APK, 90.0 MB. Download it, then open the file to install");
-  assert.equal(installDetail({ kind: "no-apk" }), "No APK for it has been built on the server yet");
-  assert.equal(installDetail({ kind: "ok" }), null);
 });

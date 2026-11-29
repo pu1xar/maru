@@ -151,6 +151,11 @@ export interface MaruDesktopBridge {
   getKeepOnTop?(): Promise<boolean>;
   setKeepOnTop?(on: boolean): Promise<boolean>;
   onKeepOnTop?(listener: (on: boolean) => void): () => void;
+  /**
+   * Opens a page of the paired server (DEVICES_SETTINGS_PATH among them) (`path`, starting with "/") in the system's browser, where the
+   * web's own settings run (the Devices tab's "Open in browser"). Absent in an older shell.
+   */
+  openInBrowser?(path: string): Promise<void>;
   /** Writes text to the system clipboard (the debugging copy of an element's name). Absent in an older shell. */
   copyText?(text: string): Promise<void>;
   /**
@@ -172,3 +177,6 @@ export interface DesktopLeanWindow {
   id: string;
   key: string;
 }
+
+/** The web's Devices settings, the page "Other devices" opens in a browser (desktop app and Android). */
+export const DEVICES_SETTINGS_PATH = "/?view=settings&tab=devices";

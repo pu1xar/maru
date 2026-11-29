@@ -10,7 +10,7 @@ import { Undo2Icon } from "lucide-react-native";
 import { usePalette } from "../../theme.ts";
 import { Press } from "../Press.tsx";
 import { Text } from "./Text.tsx";
-import { ui } from "./metrics.ts";
+import { slopTo, ui } from "./metrics.ts";
 import { useChrome } from "./useChrome.ts";
 
 export function SettingsSection(props: { title: string; hideTitle?: boolean; headerAction?: ReactNode; children: ReactNode }) {
@@ -19,10 +19,12 @@ export function SettingsSection(props: { title: string; hideTitle?: boolean; hea
   const rows = Array.isArray(props.children) ? props.children.flat().filter(Boolean) : [props.children];
   return (
     <View style={{ gap: 10 }}>
-      <View style={[styles.sectionHead, props.hideTitle ? { justifyContent: "flex-end" } : null]}>
-        {props.hideTitle ? null : <Text accessibilityRole="header" style={[ui.base, { color: p.text, fontWeight: "600", flexShrink: 1 }]}>{props.title}</Text>}
-        {props.headerAction ? <View style={styles.headerAction}>{props.headerAction}</View> : null}
-      </View>
+      {props.hideTitle && !props.headerAction ? null : (
+        <View style={[styles.sectionHead, props.hideTitle ? { justifyContent: "flex-end" } : null]}>
+          {props.hideTitle ? null : <Text accessibilityRole="header" style={[ui.base, { color: p.text, fontWeight: "600", flexShrink: 1 }]}>{props.title}</Text>}
+          {props.headerAction ? <View style={styles.headerAction}>{props.headerAction}</View> : null}
+        </View>
+      )}
       <View style={[styles.group, { backgroundColor: c.groupFill, borderColor: c.groupBorder }]}>
         {rows.map((row, i) => (
           <View key={i} style={i > 0 ? { borderTopWidth: 1, borderTopColor: c.groupDivider } : null}>{row}</View>
@@ -57,7 +59,7 @@ export function SettingsRow(props: {
   );
 }
 
-/** The undo mark after a changed row's title (ui/button icon-micro with Undo2Icon): a 20 slot, a 44 touch area. */
+/** The undo mark after a changed row's title (ui/button icon-micro with Undo2Icon): a 20 slot, a 48 touch area. */
 export function SettingResetButton(props: { label: string; onPress: () => void }) {
   const p = usePalette();
   const c = useChrome();
@@ -66,8 +68,8 @@ export function SettingResetButton(props: { label: string; onPress: () => void }
       onPress={props.onPress}
       accessibilityRole="button"
       accessibilityLabel={`Reset ${props.label} to default`}
-      hitSlop={12}
-      android_ripple={{ color: c.accent, borderless: true, radius: 12 }}
+      hitSlop={slopTo(20)}
+      android_ripple={{ color: c.accent, borderless: true, radius: 14 }}
       style={styles.reset}
     >
       <Undo2Icon size={12} color={p.muted} />

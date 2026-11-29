@@ -44,8 +44,3 @@ export function composerEnter(event: ComposerKey, text: string, caret: number): 
   if (event.shiftKey || event.altKey) return "newline";
   return fenceOpenAt(text, caret) ? "newline" : "send";
 }
-
-const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-
-/** Shown under the input while the caret is inside a code block. */
-export const FENCE_ENTER_HINT = `Inside a code block: Enter for a new line, ${IS_MAC ? "⌘Enter" : "Ctrl+Enter"} to send`;

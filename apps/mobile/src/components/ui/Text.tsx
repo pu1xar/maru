@@ -7,12 +7,20 @@ import { StyleSheet, Text as RNText, TextInput as RNTextInput, type TextProps } 
 import { NestedTextCtx, useAppearance, useTextScope } from "../../appearance.tsx";
 import { resolveTextStyle } from "../../lib/appearance.logic.ts";
 
+/**
+ * Greedy line breaking ("simple") for the measure and the drawing alike. It is not what kept a bubble's
+ * last word from disappearing (user report 2026-11-25: "기록해놔" missing from a message bubble): that was
+ * a measure and a drawing in different typefaces, fixed by always naming a family (appearance.logic.ts
+ * SYSTEM_FAMILY). A caller may still pass its own strategy.
+ */
+const BREAK_STRATEGY = "simple" as const;
+
 export function Text(props: TextProps) {
   const { env } = useAppearance();
   const scope = useTextScope();
   const nested = use(NestedTextCtx);
   const style = resolveTextStyle(StyleSheet.flatten(props.style) as Record<string, unknown> | undefined, { nested, scope }, env);
-  const text = <RNText {...props} style={style} />;
+  const text = <RNText textBreakStrategy={BREAK_STRATEGY} {...props} style={style} />;
   // Only a Text with other elements inside can have a Text inside it.
   return typeof props.children === "string" || typeof props.children === "number" ? text : <NestedTextCtx value>{text}</NestedTextCtx>;
 }

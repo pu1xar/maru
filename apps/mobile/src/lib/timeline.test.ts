@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem, ThreadRunSummary, ThreadSnapshot } from "@maru/shared";
-import { CLOSED, timelineRows, toggled, type MessagesTimelineRow } from "./timeline.ts";
+import { CLOSED, splitLiveTail, timelineRows, toggled, type MessagesTimelineRow } from "./timeline.ts";
 
 const threadId = "claude:acct:s1";
 const time = (s: number) => new Date(Date.UTC(2026, 10, 16, 1, 0, s)).toISOString();
@@ -144,4 +144,14 @@ test("a streamed text update keeps the identity of the rows it did not change", 
   // Another thread does not reuse the memo.
   const other = timelineRows({ ...snapshot("Deploying"), threadId: "claude:acct:s2" }, CLOSED, first.memo);
   assert.equal(other.memo.threadId, "claude:acct:s2");
+});
+
+test("the running turn's live rows split off the end, the rows after the activity row with it", () => {
+  const rows = [{ id: "a" }, { id: "b" }, { id: "live-activity-row" }, { id: "images" }];
+  const { listed, live } = splitLiveTail(rows);
+  assert.deepEqual(listed.map((r) => r.id), ["a", "b"]);
+  assert.deepEqual(live.map((r) => r.id), ["live-activity-row", "images"]);
+  const idle = [{ id: "a" }, { id: "working-indicator-row" }];
+  assert.equal(splitLiveTail(idle).listed, idle);
+  assert.deepEqual(splitLiveTail(idle).live, []);
 });

@@ -17,12 +17,11 @@ import { injection, OutputBatcher, parsePageMessage, type AppMessage } from "../
 import { applyLatches, barKeyData, isModifier, NO_LATCHES, type BarKeyId, type Latches } from "../../shell/keyBar.ts";
 import { pageLook, type ShellLook } from "../../shell/look.ts";
 import { shellPageHtml } from "../../shell/page.ts";
-import { Banner } from "../ui/Notices.tsx";
-import { Press } from "../Press.tsx";
+import { Btn } from "../ui/Btn.tsx";
+import { usePalette } from "../../theme.ts";
 import { Text } from "../ui/Text.tsx";
 import { ui } from "../ui/metrics.ts";
 import { ShellKeyBar } from "./ShellKeyBar.tsx";
-import { CircleAlertIcon } from "lucide-react-native";
 
 /** A resize goes to the shell once the box has settled (the web's RESIZE_SETTLE_MS). */
 const RESIZE_SETTLE_MS = 120;
@@ -39,6 +38,7 @@ export function ShellView(props: {
   onGone: (id: string, reason: "exited" | "closed" | "missing") => void;
 }) {
   const { pairing, shell, look } = props;
+  const p = usePalette();
   const web = useRef<ComponentRef<typeof WebView>>(null);
   const [state, setState] = useState<ShellConnectionState>("connecting");
   const [error, setError] = useState<string | null>(null);
@@ -199,17 +199,13 @@ export function ShellView(props: {
         />
         {state === "reconnecting" ? (
           <View pointerEvents="none" accessibilityRole="alert" style={styles.reconnecting}>
-            <Text style={[ui.xs, { color: "rgba(255,255,255,0.8)" }]}>Reconnecting</Text>
+            <Text style={{ fontSize: 11, lineHeight: 16.5, color: "rgba(255,255,255,0.8)" }}>Reconnecting</Text>
           </View>
         ) : null}
         {error ? (
-          <View style={styles.error}>
-            <Banner tone="error" icon={CircleAlertIcon}>
-              {error}
-            </Banner>
-            <Press onPress={() => setAttempt((n) => n + 1)} accessibilityRole="button" accessibilityLabel="Reconnect" style={styles.reconnect}>
-              <Text style={[ui.sm, { color: "rgba(255,255,255,0.85)", fontWeight: "500" }]}>Reconnect</Text>
-            </Press>
+          <View accessibilityRole="alert" style={[styles.error, { backgroundColor: p.surface, borderColor: p.border }]}>
+            <Text style={[ui.xs, { color: p.text, flex: 1, minWidth: 0 }]}>{error}</Text>
+            <Btn size="xs" variant="outline" label="Reconnect" onPress={() => setAttempt((n) => n + 1)} />
           </View>
         ) : null}
       </View>
@@ -222,7 +218,6 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   // absolute top-1.5 right-3, a pill of black at 60%.
   reconnecting: { position: "absolute", top: 6, right: 12, borderRadius: 6, backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: 8, paddingVertical: 2 },
-  // Over the terminal's lower edge, above the key bar.
-  error: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.75)" },
-  reconnect: { alignSelf: "flex-start", marginHorizontal: 12, marginBottom: 8, minHeight: 32, paddingHorizontal: 12, justifyContent: "center", borderRadius: 6, backgroundColor: "rgba(255,255,255,0.12)" },
+  // absolute inset-x-3 bottom-3, gap-2, rounded-md border bg-popover px-3 py-2, over the terminal above the key bar.
+  error: { position: "absolute", left: 12, right: 12, bottom: 12, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 6, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 8, elevation: 4 },
 });

@@ -3,7 +3,7 @@
 // a send can go. The names, sizes and the send rule are the web's (apps/web/src/lib/
 // composerAttachments.logic.ts); the store that uploads and notifies lives in composerAttachments.ts.
 import type { UploadedAttachment } from "@maru/shared";
-import { distinctNames, formatBytes, looksLikeImage, pastedFileName } from "../../../web/src/lib/composerAttachments.logic.ts";
+import { distinctNames, formatBytes, looksLikeImage, pastedFileName, uploadShare } from "../../../web/src/lib/composerAttachments.logic.ts";
 
 /** What a picker (gallery, camera, documents) hands over for one file. */
 export interface PickedFile {
@@ -114,8 +114,8 @@ export function prepended(list: readonly WaitingAttachment[], uploads: readonly 
 export function chipDetail(a: WaitingAttachment): string {
   if (a.status === "failed") return a.error ?? "Upload failed";
   if (a.status === "uploading") {
-    const total = a.sizeBytes;
-    return total && total > 0 ? `Uploading ${Math.min(100, Math.floor((a.sentBytes / total) * 100))}%` : "Uploading";
+    const share = uploadShare(a.sentBytes, a.sizeBytes);
+    return share === null ? "Uploading" : `Uploading ${Math.floor(share * 100)}%`;
   }
   return a.sizeBytes === null ? "" : formatBytes(a.sizeBytes);
 }

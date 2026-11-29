@@ -8,6 +8,7 @@
 import type { Token, Tokens } from "marked";
 import { decodeEntities } from "../components/markdownModel.ts";
 import { isBitmapImagePath } from "../../../../packages/shared/src/files.ts";
+import type { FileTarget } from "../../../web/src/rightPanel.logic.ts";
 import {
   buildFileLinkParentSuffixByPath,
   fileLinkLabel,
@@ -36,6 +37,8 @@ export interface FileChip {
   path: string;
   /** The picture to preview under the chip (a bitmap the server can read), or null. */
   image: string | null;
+  /** What a tap opens in the Files panel (web MarkdownFileLink): the path without a trailing slash, the line range, the folder to look in for a relative link. */
+  target: FileTarget;
 }
 
 /** A piece of prose text: plain, or a bare path drawn as a chip. */
@@ -60,6 +63,29 @@ function hrefKey(href: string): string {
   const normalized = normalizeMarkdownLinkDestination(href);
   const rewritten = rewriteMarkdownFileUriHref(normalized) ?? normalized;
   return WINDOWS_DRIVE_PATH.test(rewritten) ? rewritten.replaceAll("\\", "/") : rewritten;
+}
+
+/** What a tap on a file link opens in the Files panel (web MarkdownFileLink): the path without a trailing slash, the line range, the folder to look in for a relative link. */
+function fileTargetOf(meta: MarkdownFileLinkMeta, cwd: string | undefined): FileTarget {
+  return {
+    path: meta.filePath.replace(/[\\/]+$/, "") || "/",
+    ...(meta.line !== undefined ? { line: meta.line } : {}),
+    ...(meta.endLine !== undefined ? { endLine: meta.endLine } : {}),
+    ...(meta.workspaceLookupPath && cwd ? { lookup: { lookup: meta.workspaceLookupPath, root: cwd } } : {}),
+  };
+}
+
+/** The file an inline code span names, as the Files panel opens it, or null when the span is no file path (web TerminalMarkdown metaTarget). */
+export function codeFileTarget(codeText: string, cwd: string | undefined): FileTarget | null {
+  const meta = resolveInlineCodeFileLinkMeta(codeText, cwd, cwd);
+  return meta ? fileTargetOf(meta, cwd) : null;
+}
+
+/** The file a link's destination names, as the Files panel opens it, or null when it is no file. */
+export function linkFileTarget(href: string, cwd: string | undefined): FileTarget | null {
+  const key = hrefKey(href);
+  const meta = resolveMarkdownFileLinkMeta(key, cwd, cwd);
+  return meta ? fileTargetOf(meta, cwd) : null;
 }
 
 /** The message's file chips for `cwd` (the thread's folder, when the thread has one). */
@@ -95,6 +121,7 @@ export function messageFiles(text: string, cwd: string | undefined): MessageFile
     folder: /[\\/]$/.test(meta.targetPath),
     path: meta.filePath,
     image: authoredImage ? markdownImagePath(meta, isBitmapImagePath) : fileLinkImagePath(meta, isBitmapImagePath),
+    target: fileTargetOf(meta, cwd),
   });
   return {
     forCode: (codeText) => {
@@ -140,9 +167,10 @@ export interface FileImageRef {
 /**
  * The pictures one paragraph's inline tokens name, in order, each path once: file chips of code
  * spans, links and bare prose paths whose file is a bitmap. `searched` says a leaf is painted by a
- * find, which draws it as typed (Markdown.tsx), so it names none.
+ * find, which draws it as typed (Markdown.tsx), so it names none. A document (`authored` false) draws the
+ * pictures of its `![](...)` tokens itself (documentImages), so they are left out here.
  */
-export function inlineImages(tokens: Token[], files: MessageFiles, searched: (text: string) => boolean = () => false): FileImageRef[] {
+export function inlineImages(tokens: Token[], files: MessageFiles, searched: (text: string) => boolean = () => false, authored = true): FileImageRef[] {
   const found = new Map<string, FileImageRef>();
   const add = (chip: FileChip | null) => {
     if (chip?.image && !found.has(chip.image)) found.set(chip.image, { path: chip.image, name: chip.path.slice(chip.path.lastIndexOf("/") + 1) });
@@ -158,7 +186,7 @@ export function inlineImages(tokens: Token[], files: MessageFiles, searched: (te
         if (chip) add(chip);
         else walk(l.tokens, true);
       } else if (t.type === "image") {
-        add(files.forImage((t as Tokens.Image).href));
+        if (authored) add(files.forImage((t as Tokens.Image).href));
       } else if (t.type === "text" && !("tokens" in t && Array.isArray((t as Tokens.Text).tokens))) {
         const text = decodeEntities((t as Tokens.Text).text);
         if (!inLink && !searched(text)) for (const part of files.forText(text) ?? []) if ("chip" in part) add(part.chip);
@@ -168,5 +196,37 @@ export function inlineImages(tokens: Token[], files: MessageFiles, searched: (te
     }
   };
   walk(tokens, false);
+  return [...found.values()];
+}
+
+/** A picture a document names with `![](...)`: the path to read, the name, the alt text, and the chip that stands in when it cannot be read. */
+export interface DocumentImageRef {
+  path: string;
+  name: string;
+  alt: string;
+  chip: FileChip;
+}
+
+/**
+ * The pictures one paragraph's `![](...)` tokens name, in order, each path once (web ChatMarkdown with
+ * `documentImages`: a picture file named by an authored image draws as the picture, relative to the
+ * document's folder, and a miss falls back to the file chip).
+ */
+export function documentImages(tokens: Token[], files: MessageFiles): DocumentImageRef[] {
+  const found = new Map<string, DocumentImageRef>();
+  const walk = (list: Token[]) => {
+    for (const t of list) {
+      if (t.type === "image") {
+        const image = t as Tokens.Image;
+        const chip = files.forImage(image.href);
+        if (chip?.image && !found.has(chip.image)) {
+          found.set(chip.image, { path: chip.image, name: chip.path.slice(chip.path.lastIndexOf("/") + 1), alt: decodeEntities(image.text), chip });
+        }
+      } else if ("tokens" in t && Array.isArray(t.tokens)) {
+        walk(t.tokens as Token[]);
+      }
+    }
+  };
+  walk(tokens);
   return [...found.values()];
 }

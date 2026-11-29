@@ -22,7 +22,7 @@
 import type { AgentAction, OrchestrationV2WorkflowAgent, SessionAgentView } from "@maru/shared";
 import { BotIcon, ChevronDownIcon, EyeIcon, MessageSquareIcon, PlayIcon, SquareIcon, TerminalIcon, WorkflowIcon } from "lucide-react";
 import {
-  useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent as ReactMouseEvent, type ReactNode,
+  useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent as ReactMouseEvent, type ReactNode,
 } from "react";
 
 import {
@@ -43,7 +43,7 @@ import { Dialog, DialogAction, DialogClose, DialogDescription, DialogFooter, Dia
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
-import { readHideDone, visibleAgents, writeHideDone } from "~/lib/agentsFilter";
+import { AGENTS_PAGE, nextAgentsLimit, readHideDone, visibleAgents, writeHideDone } from "~/lib/agentsFilter";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { plural } from "../../lib/plural.ts";
 
@@ -121,6 +121,30 @@ export function AgentsView(props: {
   const [hideDone, setHideDone] = useState(readHideDone);
   const { shown: listed, hidden: hiddenDone } = visibleAgents(props.agents, hideDone);
   const rows = agentTree(listed);
+  // The first 30 rows draw; reaching the end of them draws 30 more (a long session has hundreds, and
+  // drawing them all at once made the tab heavy). Another session or the switch starts over.
+  const [limit, setLimit] = useState(AGENTS_PAGE);
+  const [limitFor, setLimitFor] = useState({ sessionKey, hideDone });
+  if (limitFor.sessionKey !== sessionKey || limitFor.hideDone !== hideDone) {
+    setLimitFor({ sessionKey, hideDone });
+    setLimit(AGENTS_PAGE);
+  }
+  const drawn = rows.slice(0, limit);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const more = rows.length > drawn.length;
+  useEffect(() => {
+    const end = endRef.current;
+    if (!more || !end) return;
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setLimit((l) => nextAgentsLimit(l, rows.length));
+      },
+      { root: scrollRef.current, rootMargin: "0px 0px 200px 0px" },
+    );
+    seen.observe(end);
+    return () => seen.disconnect();
+  }, [more, rows.length, drawn.length]);
   const menu = useAnchoredMenu<SessionAgentView>();
   // While the menu is open its row is looked up again, so a state change from the next read shows.
   const openKey = menu.open && menu.state ? rowKey(menu.state.target) : null;
@@ -189,7 +213,7 @@ export function AgentsView(props: {
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-2 py-2">
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-2 py-2">
       {props.agents.length ? (
         <label className="flex cursor-pointer items-center justify-end gap-2 px-2.5 pb-1.5 text-xs text-muted-foreground select-none">
           <span>{hideDone && hiddenDone ? `${hiddenDone} done hidden` : "Hide done"}</span>
@@ -220,7 +244,7 @@ export function AgentsView(props: {
       ) : null}
       {rows.length ? (
         <ul ref={listRef} aria-label="Activity list" className="m-0 flex list-none flex-col p-0" onFocus={onFocus} onBlur={onBlur}>
-          {rows.map(({ agent, depth }) => {
+          {drawn.map(({ agent, depth }) => {
             const k = rowKey(agent);
             return (
               <AgentRow
@@ -253,6 +277,7 @@ export function AgentsView(props: {
           })}
         </ul>
       ) : null}
+      {more ? <div ref={endRef} aria-hidden className="h-px" /> : null}
       <AgentActionMenu
         menu={menu}
         agent={menuAgent}

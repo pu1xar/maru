@@ -92,6 +92,8 @@ export function chatCode(p: Palette & { codeScheme?: "light" | "dark" }, inBubbl
     text: withAlpha(ink, 0.9),
     label: withAlpha(ink, 0.72),
     ink,
+    /** The scheme the code reads in: its syntax colors follow it (a custom code background names its own). */
+    light: codeLight,
     /** The pressed wrap button (--secondary). */
     secondary: light ? "#fafafa" : "rgba(255, 255, 255, 0.03)",
   };

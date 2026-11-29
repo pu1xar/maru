@@ -157,7 +157,7 @@ const CC_DARK: Partial<TerminalTokens> = {
 export const TERMINAL_COLORSETS: readonly TerminalColorset[] = [
   {
     id: ITERM_COLORSET_ID,
-    label: "Current (as in iTerm)",
+    label: "iTerm profile",
     hint: "Pink Claude, light sky accent. The 256 colors in tmux as iTerm draws them in P3",
     scheme: "dark",
     source: "256-color approximation of the iTerm 3.7.7 profile and the Claude Code 2.1.325 dark theme (DESIGN.md 6i, iTerm theme and cell)",

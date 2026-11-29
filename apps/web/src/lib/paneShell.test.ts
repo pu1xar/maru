@@ -4,7 +4,6 @@ import { test } from "node:test";
 import {
   EMPTY_LAYOUT,
   closeShellPane,
-  contentOf,
   describeLayout,
   dropShell,
   dropSession,
@@ -45,14 +44,6 @@ function ids() {
   return () => `p${++n}`;
 }
 const show = (l: PaneLayout) => describeLayout(l.root);
-
-test("pane kind: session, shell or empty", () => {
-  assert.equal(paneKind({ sessionKey: "claude:a:1", shellId: null }), "session");
-  assert.equal(paneKind({ sessionKey: null, shellId: SH1 }), "shell");
-  assert.equal(paneKind({ sessionKey: null, shellId: null }), "empty");
-  assert.deepEqual(contentOf({ sessionKey: null, shellId: SH1 }), { type: "shell", id: SH1 });
-  assert.equal(contentOf({ sessionKey: null, shellId: null }), null);
-});
 
 test("a shell dropped on an empty view is the first pane; on an edge it splits; in the middle it replaces the pane's content", () => {
   const id = ids();

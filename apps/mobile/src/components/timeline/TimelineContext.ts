@@ -7,6 +7,16 @@ import { BrowserAppIcon, type IconComponent } from "../ui/AppIcons.tsx";
 import type { TimelineFind } from "../../lib/threadFind.ts";
 import type { WorkEntryIconName } from "../../../../web/src/components/chat/TimelineWorkEntryRow.logic.ts";
 
+/** What the conversation offers for sending foreground work to the background (web BackgroundOffer, DESIGN.md 4.5). */
+export interface BackgroundOffer {
+  /** Sends one call (a tool_use id); null where the session cannot (Codex, a terminal-held session, a subagent's view). */
+  send: ((toolUseId: string) => void) | null;
+  /** The session's foreground calls: tool_use id to when this app first heard of it. */
+  calls: ReadonlyMap<string, number>;
+}
+
+export const NO_BACKGROUND: BackgroundOffer = { send: null, calls: new Map() };
+
 export interface TimelineCtxValue {
   workspaceRoot: string | undefined;
   subagentsById: ReadonlyMap<string, OrchestrationV2Subagent>;
@@ -19,6 +29,7 @@ export interface TimelineCtxValue {
   openThread: (threadId: string) => void;
   /** The conversation find (DESIGN.md 6u): FindRow turns it into what each row paints. Null while find is closed. */
   find: TimelineFind | null;
+  background: BackgroundOffer;
 }
 
 export const TimelineCtx = createContext<TimelineCtxValue | null>(null);

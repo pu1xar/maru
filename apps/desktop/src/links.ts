@@ -36,3 +36,18 @@ export function linkTarget(raw: string, server: string | null): LinkTarget {
   }
   return url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:" ? "browser" : "drop";
 }
+
+/**
+ * The full URL of a page of the paired server, for the system's browser: `raw` is a path that starts
+ * with one "/" (a query string may follow). Anything else (a full URL, "//host", no server) gives null.
+ */
+export function serverPageUrl(raw: unknown, server: string | null): string | null {
+  if (server === null || typeof raw !== "string" || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return null;
+  let url: URL;
+  try {
+    url = new URL(raw, server);
+  } catch {
+    return null;
+  }
+  return isServerUrl(url.href, server) ? url.href : null;
+}

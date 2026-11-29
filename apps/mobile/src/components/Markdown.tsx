@@ -7,7 +7,7 @@ import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Linking, ScrollView, StyleSheet, View, useWindowDimensions, type TextStyle } from "react-native";
 import { Text } from "./ui/Text.tsx";
 import { useAppearance } from "../appearance.tsx";
-import { CheckIcon, CopyIcon, FileIcon, FileTextIcon, FolderIcon, GlobeIcon, WorkflowIcon, WrapTextIcon } from "lucide-react-native";
+import { CheckIcon, ChevronRightIcon, CopyIcon, FileIcon, FileTextIcon, FolderIcon, GlobeIcon, WorkflowIcon, WrapTextIcon } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
 import type { Token, Tokens } from "marked";
 import { extractFenceTitle } from "../../../web/src/components/chat/MarkdownFenceTitle.logic.ts";
@@ -21,6 +21,9 @@ import {
   codeLanguage,
   codeMeta,
   decodeEntities,
+  groupDetails,
+  isDirectImageSource,
+  type DetailsToken,
   inlineCodeBox,
   inlineCodeFitsBox,
   inlineLeafText,
@@ -28,6 +31,9 @@ import {
   listItemGap,
   listMarker,
   markdownLeafStarts,
+  remoteImages,
+  tableAsCsv,
+  tableAsMarkdown,
   tableColumnWidths,
   TABLE_CELL_PAD,
   tildesAsText,
@@ -35,11 +41,14 @@ import {
   lexMarkdown,
 } from "./markdownModel.ts";
 import { clampActive, highlightSegments, occurrencesIn } from "../lib/threadFind.ts";
-import { inlineImages, messageFiles, type FileChip, type MessageFiles } from "../lib/markdownFiles.ts";
+import { documentImages, inlineImages, messageFiles, type FileChip, type MessageFiles } from "../lib/markdownFiles.ts";
 import { addToast } from "../lib/toast.ts";
-import { FileImagePreview } from "./FileImage.tsx";
+import { DocumentImage, FileImagePreview, RemoteImage } from "./FileImage.tsx";
+import { useFileOpen } from "./files/FileOpenContext.ts";
 import { chatCode, findPaint, isLightPalette } from "../lib/timelineTones.ts";
 import { useFindHighlight } from "./timeline/findHighlight.ts";
+import { resolveSyntaxLanguage } from "../../../web/src/lib/syntaxLanguages.ts";
+import { SyntaxTokens, useSyntaxTokens } from "./SyntaxText.tsx";
 
 const HEADINGS = [type.h1, type.h2, type.h3, type.h4, type.h4, type.h4] as const;
 
@@ -59,11 +68,24 @@ interface Md {
   code: ReturnType<typeof chatCode>;
   /** The user's bubble keeps decimal numbers in nested ordered lists. */
   decimalOnly: boolean;
+  /**
+   * The text sits in a box as wide as its content (the user's bubble). A row's text column then takes
+   * its content's width (FIT_COLUMN) rather than `flex: 1`, whose zero basis gives it no width there:
+   * a list item's text disappeared next to its number (user report 2026-11-25, "1. 내용").
+   */
+  fitContent: boolean;
   /** The text column's width, which decides whether inline code can be a box. */
   lineWidth: number;
   /** Inline code's size over the text around it (settings, inline code text size; web --chat-inline-code-ratio). */
   inlineRatio: number;
+  /** A document (the Files panel's Markdown view): a picture file named by `![](...)` draws as the picture itself, not as a chip with a preview. */
+  documentImages: boolean;
 }
+
+/** A row's text column in a full-width lane: the rest of the row. */
+const FILL_COLUMN = { flex: 1 } as const;
+/** A row's text column in a content-wide box (Md.fitContent): its content's width, shrinking to fit. */
+const FIT_COLUMN = { flexShrink: 1 } as const;
 
 /** The lists a block sits inside, by kind (a nested list's marker depends on it). */
 interface Anc {
@@ -95,6 +117,8 @@ export const Markdown = memo(function Markdown({
   color,
   cwd,
   inBubble,
+  documentImages,
+  width,
 }: {
   text: string;
   size?: number;
@@ -103,12 +127,16 @@ export const Markdown = memo(function Markdown({
   cwd?: string | undefined;
   /** Drawn inside the user's bubble: code takes the bubble's surface and ordered lists stay decimal. */
   inBubble?: boolean;
+  /** The Files panel's document view (web ChatMarkdown `documentImages`): authored pictures draw as pictures; `cwd` is then the document's folder. */
+  documentImages?: boolean;
+  /** The text column's width when it is not the conversation's (the Files panel's). */
+  width?: number;
 }) {
   const p = usePalette();
   const find = useFindHighlight();
   const tokens = useMemo(() => {
     try {
-      return tildesAsText(lexMarkdown(text));
+      return groupDetails(tildesAsText(lexMarkdown(text)));
     } catch {
       return null;
     }
@@ -124,11 +152,12 @@ export const Markdown = memo(function Markdown({
   const base: TextStyle = { color: color ?? withAlpha(p.text, 0.9), fontSize: body.fontSize, lineHeight: body.lineHeight };
   const code = useMemo(() => chatCode(p, inBubble === true), [p, inBubble]);
   // The column the text runs in: the screen less the conversation's side gutters and a bubble's padding.
-  const lineWidth = useWindowDimensions().width - 64;
+  const windowWidth = useWindowDimensions().width;
+  const lineWidth = width ?? windowWidth - 64;
   const inlineRatio = useAppearance().env.inlineCode;
   const md = useMemo<Md>(
-    () => ({ p, base, hl, files, code, decimalOnly: inBubble === true, lineWidth, inlineRatio }),
-    [p, base.color, base.fontSize, base.lineHeight, hl, files, code, inBubble, lineWidth, inlineRatio],
+    () => ({ p, base, hl, files, code, decimalOnly: inBubble === true, fitContent: inBubble === true, lineWidth, inlineRatio, documentImages: documentImages === true }),
+    [p, base.color, base.fontSize, base.lineHeight, hl, files, code, inBubble, lineWidth, inlineRatio, documentImages],
   );
   if (!tokens) return <Text style={base} selectable>{text}</Text>;
   return <Blocks tokens={tokens} m={md} anc={TOP} />;
@@ -186,6 +215,8 @@ function Block({ token, m, anc }: { token: Token; m: Md; anc: Anc }) {
       return <List list={token as Tokens.List} m={m} anc={anc} />;
     case "table":
       return <Table table={token as Tokens.Table} m={m} />;
+    case "details":
+      return <Details block={token as unknown as DetailsToken} m={m} anc={anc} />;
     case "hr":
       // Dark: the muted text color, light: the border (index.css hr). The margins are the blocks' own.
       return <View style={{ height: 1, backgroundColor: isLightPalette(p) ? p.border : p.muted }} />;
@@ -201,6 +232,30 @@ function Block({ token, m, anc }: { token: Token; m: Md; anc: Anc }) {
     default:
       return <Text style={base} selectable>{painted("raw" in token ? String(token.raw) : "", token, m)}</Text>;
   }
+}
+
+/**
+ * A `<details>` block (web MarkdownDetails): a summary row with a chevron that turns when open, hairlines above and
+ * below, the content indented under it. A find that shows this message opens it.
+ */
+function Details({ block, m, anc }: { block: DetailsToken; m: Md; anc: Anc }) {
+  const [opened, setOpened] = useState(block.open);
+  const revealed = useFindHighlight()?.revealed === true;
+  const open = opened || revealed;
+  const line = withAlpha(m.p.border, 0.6);
+  return (
+    <View style={{ marginVertical: 0, borderTopWidth: 1, borderBottomWidth: 1, borderColor: line }}>
+      <Press onPress={() => setOpened(!open)} hitSlop={{ top: 8, bottom: 8 }} accessibilityRole="button" accessibilityState={{ expanded: open }} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
+        <ChevronRightIcon size={16} color={m.p.muted} style={open ? { transform: [{ rotate: "90deg" }] } : undefined} />
+        <Text style={[m.fitContent ? FIT_COLUMN : FILL_COLUMN, { color: m.p.text, fontSize: type.row.fontSize, lineHeight: type.row.lineHeight, fontWeight: "500" }]}>{block.summary || "Details"}</Text>
+      </Press>
+      {open ? (
+        <View style={{ paddingBottom: 12, paddingLeft: 24 }}>
+          <Blocks tokens={block.tokens} m={m} anc={anc} />
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 /** A list: a marker column (bullets by depth, numbers by depth), the items one under another. */
@@ -220,7 +275,7 @@ function List({ list, m, anc }: { list: Tokens.List; m: Md; anc: Anc }) {
         return (
           <View key={i} style={{ flexDirection: "row", marginTop: gap }}>
             <Text style={[m.base, { width: gutter, textAlign: "right" }]}>{`${marker} `}</Text>
-            <View style={{ flex: 1 }}>
+            <View style={m.fitContent ? FIT_COLUMN : FILL_COLUMN}>
               <ItemBlocks tokens={item.tokens} m={m} anc={inner} />
             </View>
           </View>
@@ -269,8 +324,13 @@ function CodeBlock({ code, info, m, token, diagram }: { code: string; info: stri
     const timer = setTimeout(() => setCopied(false), 1200);
     return () => clearTimeout(timer);
   }, [copied]);
+  // Syntax colors from the fence's language (web MarkdownCodeBlock); a find that has a hit in this block paints the plain text instead.
+  const searched = m.hl !== null && occurrencesIn(code, m.hl.query) > 0;
+  const tokens = useSyntaxTokens(code, searched ? null : resolveSyntaxLanguage(language));
   const text = (
-    <Text style={{ color: c.text, fontFamily: fonts.mono, fontSize: type.code.fontSize, lineHeight: type.code.lineHeight }} selectable>{painted(code, token, m)}</Text>
+    <Text style={{ color: c.text, fontFamily: fonts.mono, fontSize: type.code.fontSize, lineHeight: type.code.lineHeight }} selectable>
+      {tokens ? <SyntaxTokens tokens={tokens} light={c.light} /> : painted(code, token, m)}
+    </Text>
   );
   return (
     <View style={[styles.code, { backgroundColor: c.surface, borderColor: c.border }]}>
@@ -379,31 +439,73 @@ function Table({ table, m }: { table: Tokens.Table; m: Md }) {
           {table.rows.map((r, i) => row(r, false, i))}
         </View>
       </ScrollView>
+      <TableCopy table={table} m={m} />
+    </View>
+  );
+}
+
+/** The copy button under a table (web MarkdownTable): a menu of "Copy as Markdown" and "Copy as CSV", open in the flow. */
+function TableCopy({ table, m }: { table: Tokens.Table; m: Md }) {
+  const [menu, setMenu] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1200);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copy = (text: string) => {
+    setMenu(false);
+    void Clipboard.setStringAsync(text).then(() => setCopied(true)).catch(() => undefined);
+  };
+  return (
+    <View style={{ marginTop: 2, marginRight: -4, alignItems: "flex-end" }}>
+      <Press onPress={() => setMenu((o) => !o)} hitSlop={10} accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy table"} accessibilityState={{ expanded: menu }} style={styles.codeAction}>
+        {copied ? <CheckIcon size={12} color={m.p.muted} /> : <CopyIcon size={12} color={m.p.muted} />}
+      </Press>
+      {menu ? (
+        <View style={{ marginTop: 2, borderRadius: 8, borderWidth: 1, borderColor: m.p.border, backgroundColor: m.p.surface, padding: 4 }}>
+          <Press onPress={() => copy(tableAsMarkdown(table))} accessibilityRole="menuitem" style={styles.tableMenuItem}>
+            <Text style={{ color: m.p.text, fontSize: type.row.fontSize, lineHeight: type.row.lineHeight }}>Copy as Markdown</Text>
+          </Press>
+          <Press onPress={() => copy(tableAsCsv(table))} accessibilityRole="menuitem" style={styles.tableMenuItem}>
+            <Text style={{ color: m.p.text, fontSize: type.row.fontSize, lineHeight: type.row.lineHeight }}>Copy as CSV</Text>
+          </Press>
+        </View>
+      ) : null}
     </View>
   );
 }
 
 /** The small pictures a paragraph's file paths name, one under another below it (web MarkdownFileImage). */
 function Previews({ tokens, m }: { tokens: Token[]; m: Md }) {
-  const images = inlineImages(tokens, m.files, (text) => m.hl !== null && occurrencesIn(text, m.hl.query) > 0);
-  return images.map((image) => <FileImagePreview key={image.path} image={image} />);
+  const images = inlineImages(tokens, m.files, (text) => m.hl !== null && occurrencesIn(text, m.hl.query) > 0, !m.documentImages);
+  const documents = m.documentImages ? documentImages(tokens, m.files) : [];
+  const remote = remoteImages(tokens);
+  return (
+    <>
+      {documents.map((d) => (
+        <DocumentImage key={d.path} path={d.path} name={d.name} alt={d.alt} maxWidth={m.lineWidth} fallback={<FileChipText chip={d.chip} m={m} />} />
+      ))}
+      {images.map((image) => <FileImagePreview key={image.path} image={image} />)}
+      {remote.map((image, i) => <RemoteImage key={`${i}:${image.src}`} src={image.src} alt={image.alt} />)}
+    </>
+  );
 }
 
 /**
  * A file's icon and name inline, in the medium weight of the web's chip, in the text's own color.
- * A tap copies the path: the app has no file viewer, and a picture's preview opens itself.
+ * A tap opens the file in the Files panel at its line (web MarkdownFileLink); outside a session view, where there is no
+ * panel, it copies the path, and a long press copies it anywhere. A picture's preview opens itself.
  */
 function FileChipText({ chip, m }: { chip: FileChip; m: Md }) {
   const color = typeof m.base.color === "string" ? m.base.color : m.p.text;
+  const open = useFileOpen();
+  const copy = () =>
+    void Clipboard.setStringAsync(chip.path)
+      .then(() => addToast({ type: "success", title: "Path copied", description: chip.path }))
+      .catch(() => undefined);
   return (
-    <Text
-      style={{ fontWeight: "500", color }}
-      onPress={() =>
-        void Clipboard.setStringAsync(chip.path)
-          .then(() => addToast({ type: "success", title: "Path copied", description: chip.path }))
-          .catch(() => undefined)
-      }
-    >
+    <Text style={{ fontWeight: "500", color }} onPress={open ? () => open(chip.target) : copy} onLongPress={open ? copy : undefined}>
       {chip.folder ? <FolderIcon size={m.base.fontSize ?? type.body.fontSize} color={color} /> : <FileIcon size={m.base.fontSize ?? type.body.fontSize} color={color} />}
       {` ${chip.label}`}
     </Text>
@@ -476,7 +578,11 @@ function inline(tokens: Token[], m: Md, inLink = false): ReactNode[] {
       case "image": {
         // A picture file draws as its chip with the preview below the paragraph, as on the web.
         const chip = m.files.forImage((t as Tokens.Image).href);
-        return chip ? <FileChipText key={i} chip={chip} m={m} /> : painted("raw" in t ? String(t.raw) : "", t, m);
+        // A document draws the picture itself under the paragraph (Previews), so nothing stays in the text.
+        if (chip && m.documentImages && chip.image) return null;
+        if (chip) return <FileChipText key={i} chip={chip} m={m} />;
+        // A picture from a web address draws under the paragraph (Previews), as the web draws it in the flow.
+        return isDirectImageSource((t as Tokens.Image).href) ? null : painted("raw" in t ? String(t.raw) : "", t, m);
       }
       case "br":
         return "\n";
@@ -507,6 +613,7 @@ const styles = StyleSheet.create({
   codeTitle: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
   codeActions: { flexDirection: "row", alignItems: "center", gap: 2 },
   codeAction: { width: 24, height: 24, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  tableMenuItem: { minHeight: 32, justifyContent: "center", paddingHorizontal: 8, borderRadius: 6 },
   // The pre's own padding (0.8rem 0.9rem), under the header.
   codeBody: { paddingHorizontal: 14, paddingVertical: 13 },
 });

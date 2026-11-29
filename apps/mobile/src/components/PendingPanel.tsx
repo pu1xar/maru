@@ -27,6 +27,7 @@ import { usePalette, type Palette } from "../theme.ts";
 import { type as t } from "../typography.ts";
 import { ComposerError } from "./ComposerNotice.tsx";
 import { Press } from "./Press.tsx";
+import { Btn } from "./ui/Btn.tsx";
 import { useComposerColors } from "./useComposerColors.ts";
 import type { ComposerColors } from "../lib/composerColors.ts";
 
@@ -51,7 +52,7 @@ export function PendingPanel(props: {
         {props.questions.map((q) => (
           <PendingCard key={q.requestId} q={q} failedReqId={props.failedReqId} onAnswer={props.onAnswer} onOffline={setOffline} />
         ))}
-        {offline ? <ComposerError text="Could not answer, disconnected from server" /> : null}
+        {offline ? <ComposerError text="Disconnected from server, could not answer" /> : null}
       </ScrollView>
     </View>
   );
@@ -102,7 +103,7 @@ function OtherAnswerRow(props: { p: Palette; c: ComposerColors; multi: boolean; 
         accessibilityRole={props.multi ? "checkbox" : "radio"}
         accessibilityLabel="Type your own answer"
         accessibilityState={{ checked: on }}
-        style={[styles.mark, styles.otherMark, { borderRadius: props.multi ? 4 : 8, borderColor: on ? p.accent : c.input, backgroundColor: on ? p.accent : "transparent" }]}
+        style={[styles.mark, styles.otherMark, { borderRadius: props.multi ? 4 : 8, borderColor: on ? p.accent : c.controlBorder, backgroundColor: on ? p.accent : "transparent" }]}
       >
         {on ? <CheckIcon size={12} color={p.onAccent} /> : null}
       </Press>
@@ -111,9 +112,9 @@ function OtherAnswerRow(props: { p: Palette; c: ComposerColors; multi: boolean; 
         value={props.value}
         onChangeText={props.onChange}
         placeholder="Type your own"
-        placeholderTextColor={p.muted}
+        placeholderTextColor={c.fieldPlaceholder}
         secureTextEntry={props.secret}
-        style={[styles.input, styles.otherInput, { color: p.text, borderColor: c.input }]}
+        style={[styles.input, styles.otherInput, { color: p.text, borderColor: c.controlBorder }]}
       />
     </View>
   );
@@ -147,7 +148,7 @@ function QuestionForm(props: { p: Palette; c: ComposerColors; requestId: string;
                   <View
                     style={[
                       styles.mark,
-                      { borderRadius: q.multiSelect ? 4 : 8, borderColor: on ? p.accent : c.input, backgroundColor: on ? p.accent : "transparent" },
+                      { borderRadius: q.multiSelect ? 4 : 8, borderColor: on ? p.accent : c.controlBorder, backgroundColor: on ? p.accent : "transparent" },
                     ]}
                   >
                     {on ? <CheckIcon size={12} color={p.onAccent} /> : null}
@@ -172,7 +173,7 @@ function QuestionForm(props: { p: Palette; c: ComposerColors; requestId: string;
         </View>
       ))}
       <View style={styles.actions}>
-        <Button p={p} c={c} label="Answer" primary disabled={!complete || props.busy} onPress={() => props.onAnswer(questionAnswers(props.questions, picks))} />
+        <Btn size="sm" label="Answer" disabled={!complete || props.busy} onPress={() => props.onAnswer(questionAnswers(props.questions, picks))} />
       </View>
     </View>
   );
@@ -196,36 +197,15 @@ function ApprovalForm(props: { p: Palette; c: ComposerColors; q: PendingQuestion
       <TextInput
         value={feedback}
         onChangeText={setFeedback}
-        placeholder="Note to leave when rejecting (optional)"
-        placeholderTextColor={p.muted}
-        style={[styles.input, { marginTop: 0, color: p.text, borderColor: c.input }]}
+        placeholder="Note for the decline (optional)"
+        placeholderTextColor={c.fieldPlaceholder}
+        style={[styles.input, { marginTop: 0, color: p.text, borderColor: c.controlBorder }]}
       />
       <View style={styles.actions}>
-        <Button p={p} c={c} label="Reject" disabled={props.busy} onPress={() => props.onAnswer(approvalAnswer("reject", feedback))} />
-        <Button p={p} c={c} label="Approve" primary disabled={props.busy} onPress={() => props.onAnswer(approvalAnswer("approve"))} />
+        <Btn size="sm" variant="outline" label="Decline" disabled={props.busy} onPress={() => props.onAnswer(approvalAnswer("reject", feedback))} />
+        <Btn size="sm" label="Approve" disabled={props.busy} onPress={() => props.onAnswer(approvalAnswer("approve"))} />
       </View>
     </View>
-  );
-}
-
-/** The web's Button, size sm: the default variant (primary) or outline; a disabled one is dimmed to 64%. */
-function Button(props: { p: Palette; c: ComposerColors; label: string; primary?: boolean; disabled?: boolean; onPress: () => void }) {
-  const { p, c } = props;
-  return (
-    <Press
-      onPress={props.onPress}
-      disabled={props.disabled}
-      hitSlop={6}
-      style={[
-        styles.button,
-        props.primary ? { backgroundColor: p.accent, borderColor: p.accent } : { backgroundColor: c.fill, borderColor: c.input },
-        props.disabled ? { opacity: 0.64 } : null,
-      ]}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: props.disabled === true }}
-    >
-      <Text style={[styles.buttonText, { color: props.primary ? p.onAccent : p.text }]}>{props.label}</Text>
-    </Press>
   );
 }
 
@@ -241,16 +221,12 @@ const styles = StyleSheet.create({
   // web: gap-2 rounded-md px-2 py-1.5, the mark mt-0.5
   option: { flexDirection: "row", alignItems: "flex-start", gap: 8, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 6 },
   mark: { width: 16, height: 16, marginTop: 2, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  // web: mt-1 h-8 rounded-md border px-2 text-sm
-  otherRow: { alignItems: "center" },
+  // web: the own-answer row is px-2 py-1 with an h-7 field; the approval note is h-8 (input above), both rounded-md border px-2 text-sm
+  otherRow: { alignItems: "center", paddingVertical: 4 },
   otherMark: { marginTop: 0 },
-  otherInput: { flex: 1, marginTop: 0 },
+  otherInput: { flex: 1, marginTop: 0, minHeight: 28 },
   input: { minHeight: 32, marginTop: 4, borderRadius: 6, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 0, ...t.row },
   approval: { gap: 8 },
   plan: { borderRadius: 6, padding: 12 },
   actions: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
-  // web: h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] rounded-(--control-radius) border
-  button: { minHeight: 32, minWidth: 32, borderRadius: 8, borderWidth: 1, paddingHorizontal: 9, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  // web: font-medium text-base (16) below the sm width
-  buttonText: { fontSize: 16, lineHeight: 22, fontWeight: "500" },
 });

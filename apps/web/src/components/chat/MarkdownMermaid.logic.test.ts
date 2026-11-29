@@ -12,7 +12,6 @@ import {
 } from "./MarkdownCodeBlock.logic.ts";
 import {
   isMermaidLanguage,
-  MERMAID_MIN_SCALE,
   mermaidBlockView,
   mermaidFailureLine,
   mermaidMinWidth,
@@ -124,18 +123,9 @@ describe("mermaidFailureLine", () => {
     assert.equal(mermaidFailureLine({ code: "syntax", line: 0, message: "x" }).summary, "Mermaid syntax error");
     assert.equal(mermaidFailureLine({ code: "semantic", message: "x" }).summary, "Mermaid syntax error");
   });
-  test("the other reasons say what happened", () => {
-    assert.equal(mermaidFailureLine({ code: "unsupported-diagram", message: "m" }).summary, "Mermaid diagram type is not supported");
-    assert.equal(mermaidFailureLine({ code: "limit", message: "m" }).summary, "Mermaid diagram is too large to draw");
-    assert.equal(mermaidFailureLine(new Error("chunk failed")).summary, "Mermaid diagram could not be drawn");
-    assert.equal(mermaidFailureLine("odd").detail, "odd");
-  });
 });
 
 describe("mermaidMinWidth", () => {
-  test("scales the natural width by the floor", () => {
-    assert.equal(mermaidMinWidth(1000), Math.round(1000 * MERMAID_MIN_SCALE));
-  });
   test("a width that is not a size gives no floor", () => {
     for (const width of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
       assert.equal(mermaidMinWidth(width), 0);

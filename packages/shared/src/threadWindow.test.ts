@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OrchestrationV2ProjectedTurnItem, ThreadSnapshot } from "./turnItems.ts";
-import { conversationRowStarts, prependOlder, windowStartIndex, type ThreadOlder } from "./threadWindow.ts";
+import { applyListDelta, conversationRowStarts, listDelta, prependOlder, windowStartIndex, type ThreadOlder } from "./threadWindow.ts";
 
 /** Rows from a type string: u user, a assistant, t tool call, r reasoning, n notice. */
 function rows(spec: string, firstPosition = 0): OrchestrationV2ProjectedTurnItem[] {
@@ -191,4 +191,22 @@ test("newestRows keeps the newest conversation rows and marks older ones as unre
   // A run of tool calls counts as one row: the cut lands on the row's first item.
   const t = newestRows(snap(rows("uattta", 0), { hasMoreBefore: false }), 2);
   assert.deepEqual(t.visibleTurnItems.map((r) => r.item.id), ["i2", "i3", "i4", "i5"]);
+});
+
+test("listDelta: the order of every entry and only the entries that are new or changed; null when equal", () => {
+  const id = (e: { id: string }) => e.id;
+  const a = [{ id: "t:1", v: 1 }, { id: "t:2", v: 1 }, { id: "t:3", v: 1 }];
+  assert.equal(listDelta(a, a.map((e) => ({ ...e })), id), null);
+  // An older entry in front, one changed in place, one gone.
+  const b = [{ id: "t:0", v: 1 }, { id: "t:1", v: 1 }, { id: "t:2", v: 2 }];
+  const d = listDelta(a, b, id)!;
+  assert.equal(d.idPrefix, "t:");
+  assert.deepEqual(d.ids, ["0", "1", "2"]);
+  assert.deepEqual(d.upserts, [{ id: "t:0", v: 1 }, { id: "t:2", v: 2 }]);
+  assert.deepEqual(applyListDelta(a, d, id), b);
+  // Only the order differs.
+  const swapped = listDelta(a, [a[1]!, a[0]!, a[2]!], id)!;
+  assert.deepEqual(swapped.upserts, []);
+  assert.deepEqual(applyListDelta(a, swapped, id).map(id), ["t:2", "t:1", "t:3"]);
+  assert.deepEqual(applyListDelta([], listDelta([], [], id) ?? { idPrefix: "", ids: [], upserts: [] }, id), []);
 });

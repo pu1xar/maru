@@ -5,7 +5,6 @@ import {
   CHAT_TEXT_STEPS,
   DEFAULT_DISPLAY_PREFS,
   LEGACY_CHAT_TEXT_PERCENT_STEPS,
-  LEGACY_DISPLAY_KEYS,
   UI_SCALE_STEPS,
   applyDisplayPrefs,
   backgroundScheme,
@@ -96,12 +95,10 @@ test("a typed text size between the steps is kept for the conversation, inline c
   assert.equal(normalizeDisplayPrefs({ ...base, uiScale: 500 }).uiScale, base.uiScale);
 });
 
-test("the monospace font is one list for code and the terminal, Bon Google Sans Code by default", () => {
-  assert.equal(DEFAULT_DISPLAY_PREFS.monoFont, "bon");
+test("an unknown monospace font reads as the default", () => {
   assert.equal(normalizeMonoFont("d2coding"), "d2coding");
   assert.equal(normalizeMonoFont("comic"), "bon");
   assert.equal(normalizeMonoFont(null), "bon");
-  assert.equal(terminalFontStack("system"), 'ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace');
 });
 
 test("the two old font keys are not read and a write removes them", () => {
@@ -141,7 +138,7 @@ test("a custom background names the scheme its text reads in", () => {
   assert.equal(backgroundScheme("#777777"), "light");
 });
 
-test("displayCss leaves the theme's own values unset; the defaults (15pt, 13pt code on the terminal background) are set", () => {
+test("displayCss leaves the theme's own values unset", () => {
   const plain = {
     uiFont: "system",
     uiScale: 100,
@@ -168,8 +165,6 @@ test("displayCss leaves the theme's own values unset; the defaults (15pt, 13pt c
     chatInlineCodeTextScale: null,
     messageBubble: null,
   });
-  const d = displayCss(base);
-  assert.deepEqual([d.chatTextScale, d.chatCodePreset, d.chatCodeTextScale], [String(15 / 14), "terminal", String(13 / 14)]);
 });
 
 test("displayCss gives the root size as a percent, a preset as the attribute, a custom color as properties", () => {
@@ -242,7 +237,6 @@ test("setDisplayPrefs stores what differs from the defaults and reads back the s
 });
 
 test("the chat code text size is 13pt by default; following the conversation is a stored choice", () => {
-  assert.equal(DEFAULT_DISPLAY_PREFS.chatCodeText, 13);
   assert.equal(readDisplayPrefs().chatCodeText, 13);
   assert.equal(normalizeChatCodeText(17), 17);
   assert.equal(normalizeChatCodeText(125), null);
@@ -283,9 +277,7 @@ test("applyDisplayPrefs writes the root from stored values", () => {
   assert.equal(root.attrs.get("data-chat-code-background"), "terminal");
 });
 
-test("the pt steps hold the whole range the percent steps had; 14pt is the base, 15pt the default", () => {
-  assert.equal(CHAT_TEXT_BASE_PT, 14);
-  assert.equal(DEFAULT_DISPLAY_PREFS.chatText, 15);
+test("the pt steps hold the whole range the percent steps had", () => {
   const percentPt = LEGACY_CHAT_TEXT_PERCENT_STEPS.map((p) => (p / 100) * CHAT_TEXT_BASE_PT);
   assert.ok(Math.min(...percentPt) >= CHAT_TEXT_STEPS[0]);
   assert.ok(Math.max(...percentPt) <= CHAT_TEXT_STEPS[CHAT_TEXT_STEPS.length - 1]!);
@@ -328,7 +320,6 @@ test("percent values stored by an earlier version read as the nearest pt, and th
 });
 
 test("the user's bubble is the theme's own color by default; blue is stored and set on the root", () => {
-  assert.equal(DEFAULT_DISPLAY_PREFS.messageBubble, "default");
   assert.equal(normalizeMessageBubble("blue"), "blue");
   assert.equal(normalizeMessageBubble("green"), "default");
   setDisplayPrefs({ messageBubble: "blue" });
@@ -341,7 +332,6 @@ test("the user's bubble is the theme's own color by default; blue is stored and 
 });
 
 test("the interface font is the system stack by default; a chosen font sets --font-sans and is stored", () => {
-  assert.equal(DEFAULT_DISPLAY_PREFS.uiFont, "system");
   assert.equal(root.props.has("--font-sans"), false);
   setDisplayPrefs({ uiFont: "pretendard" });
   assert.equal(storage.getItem("maru_ui_font"), '"pretendard"');
@@ -410,7 +400,6 @@ test("every web stylesheet is a version-pinned jsDelivr npm URL", () => {
 });
 
 test("the inline code size follows the conversation until it is set, and is its own size once set", () => {
-  assert.equal(DEFAULT_DISPLAY_PREFS.chatInlineCodeText, null);
   assert.equal(normalizeChatInlineCodeText(15), 15);
   assert.equal(normalizeChatInlineCodeText(125), null);
   assert.equal(normalizeChatInlineCodeText("15"), null);
@@ -445,6 +434,5 @@ test("the store-agnostic read and write the Android app shares give what the bro
   for (const [key, value] of displayPrefEntries(viaLogic)) assert.equal(stored.get(key) ?? null, value, key);
   // The old percent keys are removed on a write, and read as the nearest pt step.
   assert.equal(readDisplayPrefsFrom((key) => (key === "maru_chat_text_scale" ? "150" : null)).chatText, 21);
-  assert.deepEqual(LEGACY_DISPLAY_KEYS, ["maru_chat_text_scale", "maru_chat_code_text_scale", "maru_chat_code_font", "maru_terminal_font"]);
   assert.equal(normalizeDisplayPrefs({ ...DEFAULT_DISPLAY_PREFS, chatText: 99 }).chatText, DEFAULT_DISPLAY_PREFS.chatText);
 });

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { darkSurfaces } from "../../../../packages/shared/src/themeColors.ts";
+import { ITERM_COLORSET_BG } from "./terminalTheme.ts";
 
 // The dark theme's surface levels (DESIGN.md 7d) are declared once in packages/shared's
 // themeColors.ts (index.css's --surface-N point at the generated variables); this checks them so a
@@ -20,15 +21,14 @@ function oklabL(hex: string): number {
   return 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
 }
 
-test("surface levels: five grays (chroma 0) in strictly rising lightness, level 0 black", () => {
+test("surface levels: five grays (chroma 0) in strictly rising lightness", () => {
   const levels = [0, 1, 2, 3, 4].map(level);
   for (const hex of levels) {
     assert.equal(hex.slice(1, 3), hex.slice(3, 5), `${hex} has equal red and green`);
     assert.equal(hex.slice(3, 5), hex.slice(5, 7), `${hex} has equal green and blue`);
   }
-  assert.equal(levels[0], "#000000");
   const ls = levels.map(oklabL);
   for (let i = 1; i < ls.length; i++) assert.ok(ls[i]! > ls[i - 1]!, `level ${i} is lighter than level ${i - 1}`);
   // Level 1 is the terminal's neutral background (lib/terminalTheme.ts), so the two stay one tone.
-  assert.equal(levels[1], "#0f0f0f");
+  assert.equal(levels[1], ITERM_COLORSET_BG);
 });

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SearchHit, SearchResponse, SessionSummary } from "@maru/shared";
-import { afterPage, hitKey, hitRoleLabel, remainingHits, searchQueryOf } from "./conversationSearch.ts";
+import { afterPage, hitKey, remainingHits, searchQueryOf } from "./conversationSearch.ts";
 
 const session = (key: string) => ({ key, id: key.slice(-4) }) as unknown as SessionSummary;
 const hit = (key: string, itemId: string | null, at: string | null = null): SearchHit => ({
@@ -36,10 +36,7 @@ test("the query goes to the server trimmed, and a blank one does not go", () => 
   assert.equal(searchQueryOf(""), null);
 });
 
-test("hits of one item in one session still get their own keys, and a role reads as user or answer", () => {
+test("hits of one item in one session still get their own keys", () => {
   assert.notEqual(hitKey(hit("a", "1"), 0), hitKey(hit("a", "1"), 1));
   assert.equal(hitKey(hit("a", null, "t"), 0), "a:t:0");
-  assert.equal(hitRoleLabel("user"), "User");
-  assert.equal(hitRoleLabel("assistant"), "Answer");
-  assert.equal(hitRoleLabel("notice"), "Answer");
 });

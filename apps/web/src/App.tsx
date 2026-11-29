@@ -4,14 +4,14 @@
 // and so are the screens in the conversation's place: the split view (lib/panesRoute.ts, DESIGN.md
 // 6k), the settings screen (lib/settingsRoute.ts), the dashboard (lib/dashboardRoute.ts) and the
 // terminal screen (lib/terminalRoute.ts, DESIGN.md 6s).
-import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
-import type { SessionSummary } from "@maru/shared";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import type { SearchHit, SessionSummary } from "@maru/shared";
 
 import { AreaZoomScope } from "./components/AreaZoomIndicator.tsx";
 import { ExternalSessionDrop } from "./components/ExternalSessionDrop.tsx";
 import { LeanDragOut } from "./components/LeanDragOut.tsx";
-import { SessionDetail } from "./components/SessionDetail.tsx";
-import { SessionSidebar } from "./components/SessionSidebar.tsx";
+import { SessionDetail as SessionDetailView } from "./components/SessionDetail.tsx";
+import { SessionSidebar as SessionSidebarView } from "./components/SessionSidebar.tsx";
 import { SettingsView } from "./components/settings/SettingsView.tsx";
 import { SplitWorkspace } from "./components/split/SplitWorkspace.tsx";
 import { WorkspaceDndContext } from "./components/split/paneDnd.tsx";
@@ -29,6 +29,7 @@ import { closeDashboard, useDashboardOpen } from "./lib/dashboardRoute.ts";
 import { closeTerminal, useTerminalOpen } from "./lib/terminalRoute.ts";
 import { newShellCwd } from "./lib/shellTabs.ts";
 import { useTerminalKeys } from "./components/shell/useTerminalKeys.ts";
+import { useSettingsKey } from "./lib/settingsKey.ts";
 import { closePanesView, isPanesBase, usePanesBase, usePanesView } from "./lib/panesRoute.ts";
 import { ToastProvider } from "./components/ui/toast.tsx";
 import {
@@ -44,11 +45,25 @@ import { cn } from "./lib/utils.ts";
 import { leaveToShell } from "./lib/shellKeys.ts";
 import { getLocalStorageItem, isStoredFiniteNumber, removeLocalStorageItem } from "./lib/storage.ts";
 import { groupByProject, sortProjects, type ProviderFilter } from "./model.ts";
-import { useSessions } from "./useSessions.ts";
+import { useLiveSessions, useSessions } from "./useSessions.ts";
 // Loaded on first open: the main chunk stays under the 500 kB warning (DESIGN.md 6j).
 const DashboardView = lazy(() =>
   import("./components/dashboard/DashboardView.tsx").then((m) => ({ default: m.DashboardView })),
 );
+
+// Memoized: App renders for its own state too (the clock, filters, routes), which leaves both with
+// the same props most of the time.
+const SessionSidebar = memo(SessionSidebarView);
+const SessionDetail = memo(SessionDetailView);
+
+/** A callback that keeps its identity and always calls the latest `fn` (for memoized children). */
+function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const ref = useRef(fn);
+  useLayoutEffect(() => {
+    ref.current = fn;
+  });
+  return useCallback((...args: A) => ref.current(...args), []);
+}
 
 const ShellScreen = lazy(() => import("./components/shell/ShellScreen.tsx").then((m) => ({ default: m.ShellScreen })));
 
@@ -94,7 +109,7 @@ function readViewportWidth(): number {
 }
 
 export function App() {
-  const { sessions, projects, connection, loaded, folded: collapsed, setFolded } = useSessions();
+  const { sessions, live, projects, connection, loaded, folded: collapsed, setFolded } = useSessions();
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState<ProviderFilter>("all");
   const [activeOnly, setActiveOnly] = useState(false);
@@ -113,6 +128,8 @@ export function App() {
   // The terminal screen (DESIGN.md 6s) is the third screen that covers the conversation.
   const terminalOpen = useTerminalOpen();
   useTerminalKeys(terminalOpen);
+  // Settings on its last tab from any screen (DESIGN.md 6g).
+  useSettingsKey();
   // Settings, the dashboard and the terminal stand in for the conversation, so their address leaves
   // `?s=` out (user request); the chosen session stays in state and comes back to the address with
   // the conversation.
@@ -156,20 +173,25 @@ export function App() {
   // brings the server's new one.
   useEffect(() => onSessionSummary((s) => setPeek((p) => (p?.key === s.key ? s : p))), []);
 
-  const all = useMemo(() => [...sessions.values()], [sessions]);
+  // `sessions` leaves out quiet changes (a streaming session's time and size, lib/settledSessions.ts),
+  // which the sidebar and the conversation do not draw; settings and the dashboard do, so while
+  // one of them shows the page follows every change.
+  const liveSessions = useLiveSessions(live, sessions, route.view === "settings" || dashboardOpen);
+  const all = useMemo(() => [...liveSessions.values()], [liveSessions]);
+  const listed = useMemo(() => [...sessions.values()], [sessions]);
   const orderedProjects = useMemo(() => sortProjects(projects), [projects]);
   const groups = useMemo(
-    () => groupByProject(all, orderedProjects, { query, provider, activeOnly }),
-    [all, orderedProjects, query, provider, activeOnly],
+    () => groupByProject(listed, orderedProjects, { query, provider, activeOnly }),
+    [listed, orderedProjects, query, provider, activeOnly],
   );
   const counts = useMemo(() => {
     const c: Partial<Record<SessionActivity, number>> = {};
-    for (const s of all) {
+    for (const s of listed) {
       const a = sessionActivity(s);
       c[a] = (c[a] ?? 0) + 1;
     }
     return c;
-  }, [all]);
+  }, [listed]);
   // A bare id from the address: the listed session's key, else the server's answer (off the list).
   useEffect(() => {
     if (!selected || !isBareSessionId(selected)) return;
@@ -220,7 +242,29 @@ export function App() {
 
   // Folded sidebar Groups are the server's list (DESIGN.md 6v): one key per command, so another
   // client's folds are never overwritten.
-  const toggleGroup = (key: string) => setFolded(key, !collapsed.has(key));
+  const toggleGroup = useStableCallback((key: string) => setFolded(key, !collapsed.has(key)));
+  const selectFromSidebar = useStableCallback((key: string | null) => {
+    // Picking a session in the sidebar shows it alone (user request 2026-11-16): settings
+    // and the dashboard close (no "back" button), and the split view gives way to the
+    // single view. The split layout stays stored for the 분할 보기 row; panes are built by
+    // dragging sessions onto it. The brand (null) opens the single view with nothing chosen.
+    closeSettings();
+    closeDashboard();
+    closeTerminal();
+    closePanesView();
+    setSelected(key);
+  });
+  const openSearchHit = useStableCallback((hit: SearchHit, session: SessionSummary, hitQuery: string) => {
+    // A hit opens its session as a sidebar row does (the single view), off the list
+    // too, and the session's find at the hit (DESIGN.md 6u).
+    closeSettings();
+    closeDashboard();
+    closePanesView();
+    setPeek(sessions.has(session.key) ? null : session);
+    requestFind(session.key, { query: hitQuery, hint: { itemId: hit.itemId, role: hit.role, at: hit.at } });
+    setSelected(session.key);
+  });
+  const clearSelection = useStableCallback(() => setSelected(null));
 
   // A clamped drag may not change the width, so viewport changes need their own subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
@@ -277,24 +321,14 @@ export function App() {
               loaded={loaded}
               groups={groups}
               projects={orderedProjects}
-              sessions={all}
+              sessions={listed}
               counts={counts}
               now={now}
               // In the split view only its own row (보기 menu) is highlighted, not the focused pane's
               // session (user request 2026-11-17).
               selectedKey={panesBase ? null : activeKey}
               onRekey={rekeySession}
-              onSelect={(key) => {
-                // Picking a session in the sidebar shows it alone (user request 2026-11-16): settings
-                // and the dashboard close (no "back" button), and the split view gives way to the
-                // single view. The split layout stays stored for the 분할 보기 row; panes are built by
-                // dragging sessions onto it. The brand (null) opens the single view with nothing chosen.
-                closeSettings();
-                closeDashboard();
-                closeTerminal();
-                closePanesView();
-                setSelected(key);
-              }}
+              onSelect={selectFromSidebar}
               collapsed={collapsed}
               onToggleGroup={toggleGroup}
               query={query}
@@ -303,16 +337,7 @@ export function App() {
               onProviderChange={setProvider}
               activeOnly={activeOnly}
               onActiveOnlyChange={setActiveOnly}
-              onOpenSearchHit={(hit, session, hitQuery) => {
-                // A hit opens its session as a sidebar row does (the single view), off the list
-                // too, and the session's find at the hit (DESIGN.md 6u).
-                closeSettings();
-                closeDashboard();
-                closePanesView();
-                setPeek(sessions.has(session.key) ? null : session);
-                requestFind(session.key, { query: hitQuery, hint: { itemId: hit.itemId, role: hit.role, at: hit.at } });
-                setSelected(session.key);
-              }}
+              onOpenSearchHit={openSearchHit}
             />
           </AreaZoomScope>
           <SidebarRail onDoubleClick={resetSidebarWidth} />
@@ -343,7 +368,7 @@ export function App() {
           </GroupNamesContext>
         ) : (
           <GroupNamesContext value={groupNames}>
-            <SessionDetail session={current} noSession={noSession} listEmpty={loaded && sessions.size === 0} onClearSelection={() => setSelected(null)} />
+            <SessionDetail session={current} noSession={noSession} listEmpty={loaded && sessions.size === 0} onClearSelection={clearSelection} />
           </GroupNamesContext>
         )}
         {/* A session let go outside the window opens its lean window (DESIGN.md 6x). */}

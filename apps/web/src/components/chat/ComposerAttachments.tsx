@@ -6,18 +6,41 @@
 // server converts a HEIC and the tile shows its copy), Korean labels, and a drop zone for the
 // composer frame (T3 takes drops on its editor).
 import { CircleAlertIcon, FileIcon, ImageIcon, PaperclipIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { dragHasFiles, type ComposerAttachment } from "~/lib/composerAttachments";
-import { formatBytes } from "~/lib/composerAttachments.logic";
+import { formatBytes, UPLOADING, uploadShare } from "~/lib/composerAttachments.logic";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ImagePreviewDialog, type PreviewImage } from "./ImagePreviewDialog";
 
 function progressLabel(a: ComposerAttachment): string {
-  if (a.sizeBytes <= 0) return "Uploading";
-  return `${Math.min(99, Math.floor((a.sentBytes / a.sizeBytes) * 100))}%`;
+  const share = uploadShare(a.sentBytes, a.sizeBytes);
+  return share === null ? "Uploading" : `${Math.floor(share * 100)}%`;
+}
+
+/** The upload's progress as a thin green bar along the bottom of its tile or row (user request 2026-11-24). */
+function UploadBar({ item }: { item: ComposerAttachment }) {
+  const share = uploadShare(item.sentBytes, item.sizeBytes);
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-success/20">
+      <span className="block h-full bg-success transition-[width] duration-150" style={{ width: `${Math.round((share ?? 0) * 100)}%` }} />
+    </span>
+  );
+}
+
+/** "Attachments are uploading" while a send waits for its uploads: a quiet line with their combined green bar, not an error. */
+export function UploadingStatus({ share }: { share: number | null }) {
+  return (
+    <div role="status" className="relative flex items-center gap-2 overflow-hidden rounded-lg bg-accent px-3 py-2 text-xs text-muted-foreground">
+      <span className="min-w-0 flex-1">{UPLOADING}</span>
+      {share !== null ? <span className="shrink-0 tabular-nums">{Math.floor(share * 100)}%</span> : null}
+      <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-success/20">
+        <span className="block h-full bg-success transition-[width] duration-150" style={{ width: `${Math.round((share ?? 0) * 100)}%` }} />
+      </span>
+    </div>
+  );
 }
 
 /** Pictures as tiles, then files as rows; each with a remove button. Click a tile to see it large. */
@@ -57,8 +80,9 @@ export function ComposerAttachmentStrip(props: { items: readonly ComposerAttachm
                 )}
               </button>
               {a.status === "uploading" ? (
-                <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 px-1 text-center text-3xs text-foreground tabular-nums">
+                <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 px-1 pb-0.5 text-center text-3xs text-foreground tabular-nums">
                   {progressLabel(a)}
+                  <UploadBar item={a} />
                 </span>
               ) : null}
               <AttachmentState item={a} className="absolute bottom-1 left-1" />
@@ -80,7 +104,8 @@ export function ComposerAttachmentStrip(props: { items: readonly ComposerAttachm
       {files.length > 0 ? (
         <div className="flex flex-col gap-1">
           {files.map((a) => (
-            <div key={a.localId} className="flex min-w-0 items-center gap-2 py-1 text-sm text-foreground">
+            <div key={a.localId} className="relative flex min-w-0 items-center gap-2 py-1 text-sm text-foreground">
+              {a.status === "uploading" ? <UploadBar item={a} /> : null}
               <FileIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate" title={a.uploaded?.path ?? a.name}>
                 {a.name}
@@ -136,7 +161,7 @@ function AttachmentState({ item, className }: { item: ComposerAttachment; classN
 }
 
 /** The paperclip button: opens the system file chooser (several files at once). */
-export function ComposerAttachButton(props: { onFiles: (files: File[]) => void; disabled?: boolean }) {
+export const ComposerAttachButton = memo(function ComposerAttachButton(props: { onFiles: (files: File[]) => void; disabled?: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -175,7 +200,7 @@ export function ComposerAttachButton(props: { onFiles: (files: File[]) => void; 
       </Tooltip>
     </>
   );
-}
+});
 
 /**
  * Drop handlers for a composer frame and whether files hover over it. While a composer is on the

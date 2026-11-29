@@ -59,3 +59,15 @@ export function sessionModeStoreKey(sessionKey: string): string {
   }
   return out;
 }
+
+/**
+ * Roles whose text keeps a bold run's own color (index.css `.term-root :is(.term-dim, .term-err, .term-warn,
+ * .term-ok, .term-accent, .term-plan, .term-claude) b:not([class])` is `color: inherit`); a bold run in any
+ * other text takes the profile's bold color.
+ */
+const BOLD_INHERITING_ROLES: ReadonlySet<string> = new Set(["dim", "err", "warn", "ok", "accent", "plan", "claude"]);
+
+/** Whether a bold run inside text of this role keeps the text's color instead of the bold color. */
+export function boldInheritsRole(role: string | undefined): boolean {
+  return role !== undefined && BOLD_INHERITING_ROLES.has(role);
+}

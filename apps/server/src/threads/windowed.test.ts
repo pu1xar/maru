@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OrchestrationV2ProjectedTurnItem, ThreadLiveEvent, ThreadOlder, ThreadSnapshot } from "@maru/shared";
-import { fieldDigests, prependOlder, threadHave, windowStartIndex } from "@maru/shared";
+import { applyResumed, fieldDigests, prependOlder, threadHave, windowStartIndex } from "@maru/shared";
 import { createClaudeProjector } from "../claude/projection/projector.ts";
 import type { RawRecord } from "../transcript/claudeTranscript.ts";
 import { ThreadListeners, heldRows, openWindow, publishTo, resumeRows, resumeWindow, windowEvents, type ListenerMessage } from "./windowed.ts";
@@ -356,4 +356,51 @@ test("resumeWindow sends the snapshot fields the client does not hold as they ar
   // Without field hashes every field is sent.
   const all = resumeWindow(full, threadHave(held), 30, false)!;
   assert.deepEqual(Object.keys(all.resumed.snapshot).sort(), ["branches", "hasMoreBefore", "lineage", "providerInstanceId", "runs", "runtime", "state", "subagents", "title", "tokenUsage"]);
+});
+
+test("publishTo with deltas: runs and subagents of an older page go as deltas, not whole lists", () => {
+  const run = (n: number) => ({ runId: `run-${n}`, status: "completed" }) as never;
+  const agent = (n: number, result = "r") => ({ id: `agent-${n}`, result }) as never;
+  const before = { ...snap(list("u1 a2 u3 a4", 0)), runs: [run(2), run(3)], subagents: [agent(2), agent(3)] };
+  const after = { ...snap(list("u0 a0 u9 u1 a2 u3 a4")), runs: [run(1), run(2), run(3)], subagents: [agent(1), agent(2, "changed"), agent(3)] };
+  const mk = () => openWindow(before, 2, true).state;
+  const plain = publishTo(mk(), before, after, false, false)[0]!.older!;
+  assert.equal(plain.runs?.length, 3, "a client without deltas gets the whole lists");
+  const state = { ...mk(), deltas: true };
+  const o = publishTo(state, before, after, false, false)[0]!.older!;
+  assert.equal(o.runs, undefined);
+  assert.equal(o.subagents, undefined);
+  assert.deepEqual(o.runsDelta!.upserts.map((r) => r.runId), ["run-1"]);
+  assert.deepEqual(o.subagentsDelta!.upserts.map((a) => a.id), ["agent-1", "agent-2"]);
+  const held = snap(list("u3 a4"));
+  const got = prependOlder({ ...held, runs: before.runs, subagents: before.subagents }, o);
+  assert.deepEqual(got.runs.map((r) => r.runId), ["run-1", "run-2", "run-3"]);
+  assert.deepEqual(got.subagents, after.subagents);
+});
+
+test("publishTo with deltas: a row inserted among the held rows comes as the difference, not the whole window", () => {
+  const before = snap(list("u1 a2 u3 a4 u5 a6", 0));
+  const { state } = openWindow(before, 4, true); // u3 a4 u5 a6 (u1 a2 held back as unread)
+  state.deltas = true;
+  const held = new Client();
+  held.apply({ snapshot: openWindow(before, 4, true).snapshot });
+  // Older lines were read: two older rows, and a notice found inside the held rows (a5, positions after it move up).
+  const after = snap(list("u-1 a0 u1 a2 u3 a4 n5 u5 a6"));
+  const msgs = publishTo(state, before, after, false, true);
+  assert.ok(msgs[0]!.resumed && !msgs[0]!.snapshot, "no whole window");
+  assert.deepEqual(ids(msgs[0]!.resumed!.rows), ["n5"], "only the row the client lacks travels");
+  assert.deepEqual(ids(msgs[1]!.older!.visibleTurnItems), ["u-1", "a0", "u1", "a2"].slice(0, msgs[1]!.older!.visibleTurnItems.length));
+  assert.equal(msgs[1]!.older!.positionShift, 0);
+  // The client's snapshot after both messages is the window of the thread now.
+  let snapshot = held.snapshot!;
+  for (const m of msgs) {
+    if (m.resumed) snapshot = applyResumed(snapshot, m.resumed)!;
+    if (m.older) snapshot = prependOlder(snapshot, m.older);
+  }
+  assert.deepEqual(ids(snapshot.visibleTurnItems), state.ids);
+  assert.deepEqual(snapshot.visibleTurnItems.map((r) => r.position), state.ids.map((id) => after.visibleTurnItems.find((r) => r.item.id === id)!.position));
+  // A client that did not send deltas still gets the window whole.
+  const legacy = openWindow(before, 4, true).state;
+  const m2 = publishTo(legacy, before, after, false, true);
+  assert.ok(m2[0]!.snapshot && !m2[0]!.resumed);
 });

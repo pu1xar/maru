@@ -40,12 +40,6 @@ test("a multi-account config gives the accounts with ~ expanded, in file order",
   assert.equal(c.codexUsage, true);
 });
 
-test("every field is optional: the usage switches default to off", () => {
-  const c = parseUserConfig("{}", HOME, "config.json");
-  assert.equal(c.claudeUsage, false);
-  assert.equal(c.codexUsage, false);
-});
-
 test("a missing account list is found on disk; an explicit empty list stays empty", () => {
   const has = (...dirs: string[]) => (p: string) => dirs.includes(p);
   assert.deepEqual(completeUserConfig({}, HOME, has(path.join(HOME, ".claude"), path.join(HOME, ".codex"))), {

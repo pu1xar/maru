@@ -4,6 +4,7 @@ import { XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { paneKeyLabels } from "~/lib/paneKeys";
+import { HEADER_GROUP_CLASS } from "~/lib/headerControls.logic";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { paneActions } from "./paneStore";
@@ -13,7 +14,7 @@ const KEYS = paneKeyLabels(IS_MAC);
 
 export function PaneControls({ paneId, children }: { paneId: string; children?: ReactNode }) {
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
+    <div className={HEADER_GROUP_CLASS}>
       {children}
       <IconAction label="Close pane" hint={`Close pane (${KEYS.close})`} onClick={() => paneActions.closeByUser(paneId)}>
         <XIcon />
@@ -34,7 +35,7 @@ export function IconAction(props: {
       <TooltipTrigger
         render={
           <Button
-            size="icon-xs"
+            size="chrome"
             variant="ghost-muted"
             aria-label={props.label}
             // aria-disabled keeps the tooltip's hover, so the reason shows.

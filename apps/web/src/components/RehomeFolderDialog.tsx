@@ -6,8 +6,8 @@
 import type { RehomeSessionResult, SessionSummary } from "@maru/shared";
 import { useMemo, useState } from "react";
 
-import { plural } from "~/lib/plural";
-import { recentCwds, shortPath } from "~/model";
+import { rehomeDescription } from "~/lib/sessionMeta";
+import { recentCwds } from "~/model";
 import { describeError, rehomeSession } from "~/projectsApi";
 import { FolderBrowseDialog } from "./FolderBrowseDialog";
 import { toastManager } from "./ui/toast";
@@ -39,7 +39,7 @@ export function RehomeFolderDialog(props: {
             toastManager.add({
               type: "success",
               title: "Working folder changed",
-              description: `${shortPath(r.cwd)}, ${plural(r.cwdRewritten, "cwd line")} rewritten${r.subtreesLeft.length ? `, ${plural(r.subtreesLeft.length, "subfolder")} left` : ""}`,
+              description: rehomeDescription(r),
             });
             props.onDone?.(r);
           },

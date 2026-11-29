@@ -12,7 +12,10 @@
 import type {
   OrchestrationV2ProjectedTurnItem, ThreadHave, ThreadLiveEvent, ThreadOlder, ThreadOlderFields, ThreadResumed, ThreadSnapshot,
 } from "@maru/shared";
-import { SNAPSHOT_FIELDS, commonPrefix, conversationRowStarts, hashText, rowContent, rowDigest, windowStartIndex } from "@maru/shared";
+import {
+  SNAPSHOT_FIELDS, commonPrefix, conversationRowStarts, fieldDigests, hashText, listDelta, rowContent, rowDigest, runIdOf, subagentIdOf, threadHave,
+  windowStartIndex,
+} from "@maru/shared";
 import type { ThreadListener } from "./router.ts";
 
 /** What a windowed subscriber holds, as the server tracks it. */
@@ -24,6 +27,11 @@ export interface WindowState {
   held: Set<string>;
   /** The position the client has for its first row; null while it holds none. */
   firstPosition: number | null;
+  /**
+   * The client sent `deltas`: older pages bring its runs and subagents as a delta (`runsDelta`), and
+   * a thread that changed in the middle of its window is sent as the difference (resumedInPlace).
+   */
+  deltas?: boolean;
 }
 
 export type ListenerMessage = Parameters<ThreadListener>[0];
@@ -59,13 +67,62 @@ export function heldRows(state: WindowState, list: readonly OrchestrationV2Proje
  * The fields besides the rows that differ between what the client holds (`before`) and `after`.
  * Without `before` no page was read and the live events kept them: none.
  */
-function changedFields(before: ThreadSnapshot | null, after: ThreadSnapshot): ThreadOlderFields {
+function changedFields(before: ThreadSnapshot | null, after: ThreadSnapshot, deltas: boolean): ThreadOlderFields {
   const out: Record<string, unknown> = {};
   if (!before) return out;
   for (const k of SNAPSHOT_FIELDS) {
+    // The two lists that grow with every older page go as deltas to a client that takes them.
+    if (deltas && (k === "runs" || k === "subagents")) continue;
     if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k];
   }
+  if (deltas) Object.assign(out, listDeltas(before, after));
   return out as ThreadOlderFields;
+}
+
+/** The runs and subagents of `after` as deltas over `before`, for those of them that differ. */
+function listDeltas(before: ThreadSnapshot, after: ThreadSnapshot): Pick<ThreadOlder, "runsDelta" | "subagentsDelta"> {
+  const runsDelta = listDelta(before.runs, after.runs, runIdOf);
+  const subagentsDelta = listDelta(before.subagents, after.subagents, subagentIdOf);
+  return { ...(runsDelta ? { runsDelta } : {}), ...(subagentsDelta ? { subagentsDelta } : {}) };
+}
+
+/**
+ * The thread after pages were read when a row the client holds moved or changed its id (a queue
+ * notice found among the rows it holds, an orphan tool result joining its call), as the difference
+ * to what it holds: the window from its first row as `thread.resumed` (only the rows whose content
+ * differs travel), then the older rows in front of it. Null when the difference cannot be placed
+ * (the caller sends the window whole).
+ */
+function resumedInPlace(
+  state: WindowState,
+  before: ThreadSnapshot,
+  after: ThreadSnapshot,
+  start: number,
+  moreBefore: boolean,
+  requested: boolean,
+): ListenerMessage[] | null {
+  const list = after.visibleTurnItems;
+  const byId = new Map(before.visibleTurnItems.map((r) => [r.item.id, r] as const));
+  const held: OrchestrationV2ProjectedTurnItem[] = [];
+  for (const id of state.ids) {
+    const r = byId.get(id);
+    if (!r) return null;
+    held.push(r);
+  }
+  // The runs and subagents go as deltas with the older message, so the resume treats them as held.
+  const fields = { ...fieldDigests(before), runs: hashText(JSON.stringify(after.runs)), subagents: hashText(JSON.stringify(after.subagents)) };
+  const w = resumeWindow(after, threadHave(held, fields), state.rows, moreBefore);
+  if (!w) return null;
+  const j = indexOfId(list, state.ids[0]);
+  const rows = list.slice(start, j);
+  const deltas = listDeltas(before, after);
+  Object.assign(state, holding(state.rows, list.slice(start)));
+  const messages: ListenerMessage[] = [{ resumed: w.resumed }];
+  if (rows.length > 0 || requested || deltas.runsDelta || deltas.subagentsDelta) {
+    // The positions of the resumed window are the new numbering already: nothing shifts.
+    messages.push({ older: { ...deltas, threadId: after.threadId, visibleTurnItems: rows, positionShift: 0, requested, hasMoreBefore: start > 0 || moreBefore } });
+  }
+  return messages;
 }
 
 /**
@@ -128,6 +185,8 @@ export function publishTo(
   const start = j < 0 ? target : requested ? Math.min(target, j) : j;
   const contiguous = j >= 0 && state.ids.every((id, k) => list[j + k]?.item.id === id);
   if (!contiguous) {
+    const inPlace = state.deltas && before && j >= 0 ? resumedInPlace(state, before, after, start, moreBefore, requested) : null;
+    if (inPlace) return inPlace;
     const w = windowFrom(after, start, state.rows, moreBefore);
     Object.assign(state, w.state);
     return [{ snapshot: w.snapshot }];
@@ -145,7 +204,7 @@ export function publishTo(
   }
   for (const row of tail) changed.push({ t: "turnItem.upserted", threadId: after.threadId, row });
   const older: ThreadOlder = {
-    ...changedFields(before, after), threadId: after.threadId, visibleTurnItems: rows,
+    ...changedFields(before, after, state.deltas === true), threadId: after.threadId, visibleTurnItems: rows,
     positionShift: list[j]!.position - state.firstPosition!, requested, hasMoreBefore: start > 0 || moreBefore,
   };
   Object.assign(state, holding(state.rows, list.slice(start)));
@@ -226,10 +285,11 @@ export class ThreadListeners {
 
   /**
    * Adds a subscriber and sends it the thread: the whole of `full`, or the newest `rows` rows of it.
+   * `deltas`: the subscriber takes runs and subagents as deltas and the in-place resume (WindowState).
    * A windowed subscriber with `have` gets the thread from its first row on, minus the rows it
    * holds (resumeWindow), unless that row is gone.
    */
-  add(listener: ThreadListener, full: ThreadSnapshot, moreBefore: boolean, rows?: number, have?: ThreadHave): void {
+  add(listener: ThreadListener, full: ThreadSnapshot, moreBefore: boolean, rows?: number, have?: ThreadHave, deltas?: boolean): void {
     if (rows === undefined) {
       this.subs.set(listener, null);
       listener({ snapshot: full });
@@ -237,12 +297,12 @@ export class ThreadListeners {
     }
     const resumed = have ? resumeWindow(full, have, rows, moreBefore) : null;
     if (resumed) {
-      this.subs.set(listener, resumed.state);
+      this.subs.set(listener, { ...resumed.state, ...(deltas ? { deltas } : {}) });
       listener({ resumed: resumed.resumed });
       return;
     }
     const w = openWindow(full, rows, moreBefore);
-    this.subs.set(listener, w.state);
+    this.subs.set(listener, { ...w.state, ...(deltas ? { deltas } : {}) });
     listener({ snapshot: w.snapshot });
   }
 

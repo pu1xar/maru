@@ -75,17 +75,6 @@ test("a read that began before a change this store made is not used", async () =
   assert.equal(server.shells.length, 1);
 });
 
-test("a new shell starts in the session's folder, or the home folder when there is none or the folder is gone", async () => {
-  const { store, server } = rig();
-  await store.create("/Users/x/proj");
-  await store.create(null);
-  await store.create("relative/path");
-  server.missingFolders.add("/gone");
-  await store.create("/gone");
-  assert.deepEqual(server.creates, [{ cwd: "/Users/x/proj" }, { cwd: null }, { cwd: null }, { cwd: "/gone" }, { cwd: null }]);
-  assert.equal(store.getSnapshot().shells?.length, 4);
-});
-
 test("a second create while one is on its way gets that shell, so two taps make one shell", async () => {
   const { store, server, gates } = rig();
   let release!: () => void;

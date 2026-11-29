@@ -5,7 +5,6 @@ import { matchPaneKey } from "./paneKeys.ts";
 import {
   BACKGROUND_OFFER_AFTER_MS,
   backgroundKeyAction,
-  BACKGROUND_KEY_LABEL,
   canBackground,
   isBackgroundKey,
   offerShown,
@@ -41,7 +40,6 @@ test("ctrl+b sends on every system and leaves the sidebar's cmd+b (Mac) and ctrl
   assert.equal(isBackgroundKey(key({ ctrlKey: true, altKey: true })), false);
   assert.equal(isBackgroundKey(key({ ctrlKey: true, isComposing: true })), false);
   assert.equal(isBackgroundKey(key({ ctrlKey: true }, "KeyN")), false);
-  assert.equal(BACKGROUND_KEY_LABEL, "ctrl+b");
 });
 
 test("no pane key or other window key takes the background key", () => {

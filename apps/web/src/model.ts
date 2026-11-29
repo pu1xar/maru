@@ -68,9 +68,12 @@ export function withFolded(keys: ReadonlySet<string>, key: string, folded: boole
   return next;
 }
 
-/** Order inside 보관함: the one archived last first. */
+/**
+ * Order inside 보관함: the place the server keeps (a session archived now is on top, the user's
+ * drops and moves change it), smaller first. Without one, the one archived last first.
+ */
 export function compareArchiveOrder(a: SessionSummary, b: SessionSummary): number {
-  return (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || a.key.localeCompare(b.key);
+  return (a.archivePosition ?? -(a.archivedAt ?? 0)) - (b.archivePosition ?? -(b.archivedAt ?? 0)) || a.key.localeCompare(b.key);
 }
 
 export function projectGroupKey(projectId: string): string {
@@ -167,6 +170,14 @@ export function pinnedSessionKeys(sessions: Iterable<SessionSummary>): string[] 
     .map((s) => `${s.provider}:${s.id}`);
 }
 
+/** `provider:id` keys of every archived top-level session in 보관함's order, filters aside. */
+export function archiveSessionKeys(sessions: Iterable<SessionSummary>): string[] {
+  return [...sessions]
+    .filter((s) => !s.parentKey && isArchived(s))
+    .sort(compareArchiveOrder)
+    .map((s) => `${s.provider}:${s.id}`);
+}
+
 /** A session key (`provider:account:id`) as the account-free key placements and pins use (`provider:id`). */
 export function placeKeyOf(sessionKey: string): string {
   const [provider, , ...id] = sessionKey.split(":");
@@ -190,7 +201,7 @@ export interface DropTarget {
 export interface DropZone {
   groupKey: string;
   pinned: boolean;
-  /** The folder is 보관함: a row there is a drop on the folder, since its order is by archive time. */
+  /** The folder is 보관함. */
   archive?: boolean;
   projectId: string | null;
   /** The row's session key (`provider:account:id`); absent for a folder header. */
@@ -228,8 +239,7 @@ export function dropSpotOf(input: {
   const folder = {
     groupKey: zone.groupKey, pinned: zone.pinned, projectId: zone.projectId, ...(zone.archive ? { archive: true } : {}),
   };
-  // 보관함 orders by archive time: a row there takes the drop as the folder, with no line.
-  if (zone.sessionKey === undefined || zone.archive) return zone.groupKey === moving.fromGroup ? null : folder;
+  if (zone.sessionKey === undefined) return zone.groupKey === moving.fromGroup ? null : folder;
   if (zone.sessionKey === moving.sessionKey || !input.zoneRect || !input.draggedRect) return null;
   const middle = input.draggedRect.top + input.draggedRect.height / 2;
   const zoneMiddle = input.zoneRect.top + input.zoneRect.height / 2;
@@ -262,13 +272,15 @@ export function dropTargetOf(spot: DropSpot): DropTarget {
 
 /**
  * The write a drop asks for (DESIGN.md 6c): `place` is PUT /api/session-order, `pin` is
- * PUT /api/session-pins, `archive` is PUT /api/session-archive (`key` is `provider:id`). A
- * `place` or `pin` of a session in 보관함 takes it out of there on the server.
+ * PUT /api/session-pins, `archive` is PUT /api/session-archive (`key` is `provider:id`),
+ * `archiveOrder` is PUT /api/session-archive-order. A `place` or `pin` of a session in 보관함 takes
+ * it out of there on the server; an `archiveOrder` archives the listed sessions not there yet.
  */
 export type DropPlan =
   | { kind: "place"; projectId: string | null; keys: string[] }
   | { kind: "pin"; keys: string[] }
-  | { kind: "archive"; key: string };
+  | { kind: "archive"; key: string }
+  | { kind: "archiveOrder"; keys: string[] };
 
 /**
  * The write for a row (`moving`, `provider:id`) dragged out of folder `fromGroup` and let go on
@@ -289,7 +301,18 @@ export function planDrop(input: {
   target: DropTarget;
 }): DropPlan | null {
   const { moving, target } = input;
-  if (target.archive) return target.groupKey === input.fromGroup ? null : { kind: "archive", key: moving };
+  if (target.archive) {
+    const inside = target.groupKey === input.fromGroup;
+    if (!target.row) return inside ? null : { kind: "archive", key: moving };
+    // Between rows of 보관함: its whole order with the row there, so a hidden one keeps its place.
+    const before = archiveSessionKeys(input.sessions);
+    const rest = before.filter((k) => k !== moving);
+    const at = rest.indexOf(target.row.key);
+    if (at < 0 || target.row.key === moving) return null;
+    rest.splice(target.row.edge === "before" ? at : at + 1, 0, moving);
+    if (inside && rest.every((k, i) => k === before[i])) return null;
+    return { kind: "archiveOrder", keys: rest };
+  }
   const others = (
     target.pinned
       ? pinnedSessionKeys(input.sessions)
@@ -313,7 +336,8 @@ export function planDrop(input: {
 /**
  * Sidebar folders: 고정됨, every project in order, 미분류, then 보관함.
  * - An archived session shows in 보관함 only, not in 고정됨 or its Group (it keeps its pin and
- *   Group on the server, for when it comes out). 보관함 lists the one archived last first.
+ *   Group on the server, for when it comes out). 보관함 has its own order (`archivePosition`):
+ *   a session archived now is on top, and the user moves rows inside it.
  * - Subagent sessions (`parentKey`) are left out; they show under their parent.
  * - A pinned session shows in 고정됨 and also in its own folder at its place there, so 고정됨 is a
  *   second way to reach it. The filters treat both rows alike.

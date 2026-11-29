@@ -1,41 +1,45 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { themeColors } from "../../../../packages/shared/src/themeColors.ts";
-import { chromeColorsFrom, darkChrome, lightChrome, scaleAlpha } from "./chromeColors.ts";
+import { chromeColorsFrom, contrast, darkChrome, destructiveFillFor, flatColor, lightChrome, readableOn, scaleAlpha } from "./chromeColors.ts";
 
 test("scaleAlpha multiplies the opacity of a rgba and gives a #rrggbb that opacity", () => {
   assert.equal(scaleAlpha("rgba(255, 255, 255, 0.11)", 0.32), "rgba(255, 255, 255, 0.0352)");
   assert.equal(scaleAlpha("#000000", 0.6), "rgba(0, 0, 0, 0.6)");
 });
 
-test("the field and button fills follow the web's tokens in each theme", () => {
-  assert.equal(lightChrome.inputFill, themeColors.light.background);
-  assert.equal(lightChrome.outlineFill, themeColors.light.card);
-  assert.equal(darkChrome.inputFill, "rgba(255, 255, 255, 0.0352)");
-  assert.equal(darkChrome.outlineFill, darkChrome.inputFill);
-});
-
-test("sheet edge and backdrop: the foreground at 10% in light, white at 8% in dark; the canvas at 60% and 64%", () => {
-  assert.equal(lightChrome.sheetBorder, "rgba(24, 24, 27, 0.1)");
-  assert.equal(darkChrome.sheetBorder, "rgba(255, 255, 255, 0.08)");
-  assert.equal(lightChrome.backdrop, "rgba(252, 252, 252, 0.6)");
-  assert.equal(darkChrome.backdrop, "rgba(0, 0, 0, 0.64)");
-});
-
-test("error surface tints the error fill 8% in light and 16% in dark, the text is the foreground token", () => {
-  assert.equal(lightChrome.errorSurface, "rgba(193, 60, 59, 0.08)");
-  assert.equal(darkChrome.errorSurface, "rgba(251, 65, 74, 0.16)");
-  assert.equal(lightChrome.errorForeground, themeColors.light.errorForeground);
-  assert.equal(darkChrome.warningForeground, themeColors.dark.warningForeground);
-});
-
-test("settings group: card at 40%, border at 60% and 50%", () => {
-  assert.equal(lightChrome.groupFill, "rgba(255, 255, 255, 0.4)");
-  assert.equal(darkChrome.groupBorder, "rgba(255, 255, 255, 0.048)");
-  assert.equal(darkChrome.groupDivider, "rgba(255, 255, 255, 0.04)");
-  assert.equal(lightChrome.groupBorder, "rgba(228, 228, 231, 0.6)");
-});
-
 test("a changed source color reaches the chrome colors", () => {
   assert.equal(chromeColorsFrom({ ...themeColors.dark, accent: "#123456" }, true).accent, "#123456");
+});
+
+test("a destructive button's white text reaches 4.5:1 in both themes (the dark error fill alone is 3.5:1)", () => {
+  assert.ok(contrast(themeColors.dark.error, "#ffffff") < 4.5);
+  assert.ok(contrast(darkChrome.destructiveFill, "#ffffff") >= 4.5);
+  assert.ok(contrast(lightChrome.destructiveFill, "#ffffff") >= 4.5);
+});
+
+test("a checkbox outline and a switch's off track reach 3:1 on the canvas and on the field fill", () => {
+  for (const [chrome, colors] of [[lightChrome, themeColors.light], [darkChrome, themeColors.dark]] as const) {
+    assert.ok(contrast(chrome.controlBorder, colors.background) >= 3, chrome.controlBorder);
+    assert.ok(contrast(chrome.controlBorder, chrome.inputFill, colors.background) >= 3, chrome.controlBorder);
+  }
+});
+
+test("the mark on a custom color is the one that reads better on it", () => {
+  assert.equal(readableOn("#ffffff"), "#18181b");
+  assert.equal(readableOn("#f1f1f3"), "#18181b");
+  assert.equal(readableOn("#0f0f0f"), "#ffffff");
+  assert.equal(readableOn("#3568b2"), "#ffffff");
+  // A color with alpha is read over the canvas it sits on.
+  assert.equal(readableOn("rgba(255, 255, 255, 0.5)", "#000000"), "#18181b");
+});
+
+test("flatColor lays an alpha color over its surface", () => {
+  assert.equal(flatColor("rgba(255, 255, 255, 0.5)", "#000000"), "#808080");
+  assert.equal(flatColor("#123456", "#ffffff"), "#123456");
+});
+
+test("derived colors follow a retuned token", () => {
+  assert.ok(contrast(destructiveFillFor("#ff0000"), "#ffffff") >= 4.5);
+  assert.equal(destructiveFillFor("#7a0000"), "#7a0000");
 });

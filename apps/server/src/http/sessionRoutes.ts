@@ -34,6 +34,7 @@ type Route = (m: SessionManager, q: URLSearchParams, body: () => Promise<unknown
 
 const ROUTES: Record<string, Route> = {
   "POST /api/session-delete": async (m, _q, body) => m.deleteSession(await body()),
+  "POST /api/session-delete/preview": async (m, _q, body) => m.previewDelete(await body()),
   "GET /api/trash": (m) => m.listTrash(),
   "POST /api/trash/restore": async (m, _q, body) => m.restoreTrash(await body()),
   "POST /api/trash/purge": async (m, _q, body) => m.purgeTrash(await body()),

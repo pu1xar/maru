@@ -37,7 +37,7 @@ export async function handleDeviceWebRoutes(
   const m = req.method;
   const p = url.pathname;
   if (m === "GET" && p === "/api/devices") {
-    const body: DeviceList = { devices: deps.store.list() };
+    const body: DeviceList = { devices: deps.store.list(), pairingAvailable: deps.devicePort !== null };
     sendJson(res, 200, body);
     return true;
   }

@@ -23,7 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
-  AllUnits, DeleteOrphanResult, DeleteSessionResult, DeleteUnitResult, FolderCompletion, MoveSessionResult, OrphanList,
+  AllUnits, DeleteOrphanResult, DeletePreview, DeletePreviewItem, DeleteSessionResult, DeleteUnitResult, FolderCompletion, MoveSessionResult, OrphanList,
   OrphanSession, ProviderId, PurgeTrashResult, RehomeSessionResult, RestoreTrashResult, ResumeCommand, SessionUnits,
   TrashList, UnitRow,
 } from "@maru/shared";
@@ -119,7 +119,7 @@ export class SessionManager {
     this.refuseClaudeHeld(id, "delete it");
     const accounts = this.deps.claudeAccounts;
     const subtrees = subtreeDirs(accounts, id);
-    const sizeBytes = treeStats(transcript).bytes + subtrees.reduce((n, s) => n + treeStats(s.dir).bytes, 0);
+    const sizeBytes = this.claudeDeleteBytes(transcript, subtrees);
     const registrations = deadRegistrations(accounts, id);
     const sessionEnv = sessionEnvDirs(accounts, id);
     const fileHistory = fileHistoryDirs(accounts, id);
@@ -150,7 +150,7 @@ export class SessionManager {
     if (family === null) throw new ManageError(404, `Could not find this thread in ${account.id}`);
     this.refuseCodexOpenInIndex(account, family);
     const ids = family.threads.map((t) => t.id);
-    const sizeBytes = family.threads.reduce((n, t) => n + (t.rolloutPath === null ? 0 : treeStats(t.rolloutPath).bytes), 0);
+    const sizeBytes = codexDeleteBytes(family);
     let trashKey: string | null = null;
     await this.withDaemon(account.home, async (rpc) => {
       await this.refuseCodexOpen(family, rpc);
@@ -174,6 +174,47 @@ export class SessionManager {
     this.deps.codexWritten?.(account.id, ids);
     if (trashKey === null) this.deps.removed?.(ids.map((x) => assignmentKey("codex", x)));
     return { ok: true, outcome: trashKey === null ? "deleted" : "trashed", sizeBytes, trashKey, ids };
+  }
+
+  /**
+   * The size a delete of each target would weigh against the trash threshold, and where it would
+   * go. The same measures the delete itself takes (claudeDeleteBytes, codexDeleteBytes), so a
+   * confirm that lists them states the outcome the server then applies. A target that cannot be
+   * read carries `problem` and no size.
+   */
+  previewDelete(body: unknown): DeletePreview {
+    const b = obj(body);
+    if (!Array.isArray(b.targets)) throw new ManageError(400, "targets must be a list");
+    const items: DeletePreviewItem[] = [];
+    for (const t of b.targets) {
+      const target = obj(t);
+      const provider = providerOf(target.provider);
+      const id = idOf(target.id);
+      try {
+        if (provider === "claude") {
+          const account = this.claudeAccount(target.account);
+          const transcript = findTranscript(account.dir, id);
+          if (transcript === null) throw new ManageError(404, `Could not find this session's transcript in account ${account.id}`);
+          const sizeBytes = this.claudeDeleteBytes(transcript, subtreeDirs(this.deps.claudeAccounts, id));
+          items.push({ provider, account: account.id, id, sizeBytes, outcome: sizeBytes > TRASH_THRESHOLD_BYTES ? "trash" : "purge", threads: 1, problem: null });
+        } else {
+          const account = this.codexAccount(target.account);
+          const family = readFamily(account.home, id);
+          if (family === null) throw new ManageError(404, `Could not find this thread in ${account.id}`);
+          const sizeBytes = codexDeleteBytes(family);
+          items.push({ provider, account: account.id, id, sizeBytes, outcome: sizeBytes > TRASH_THRESHOLD_BYTES ? "trash" : "purge", threads: family.threads.length, problem: null });
+        }
+      } catch (err) {
+        if (!(err instanceof ManageError)) throw err;
+        items.push({ provider, account: typeof target.account === "string" ? target.account : "", id, sizeBytes: null, outcome: null, threads: 0, problem: err.message });
+      }
+    }
+    return { items };
+  }
+
+  /** A Claude session's delete size: the transcript and every subtree in every account. */
+  private claudeDeleteBytes(transcript: string, subtrees: ReturnType<typeof subtreeDirs>): number {
+    return treeStats(transcript).bytes + subtrees.reduce((n, s) => n + treeStats(s.dir).bytes, 0);
   }
 
   // ---- trash ----
@@ -309,8 +350,11 @@ export class SessionManager {
     const scan = scanProjects(this.deps.claudeAccounts);
     const open = this.openClaudeIds();
     const rows: UnitRow[] = [];
+    const subtreeBytes: Record<string, number> = {};
     for (const [id, dirs] of scan.dirs) {
-      const units = sessionUnits(dirs).units;
+      const scanned = sessionUnits(dirs);
+      subtreeBytes[id] = scanned.totalBytes;
+      const units = scanned.units;
       if (units.length === 0) continue;
       const sorted = [...dirs].sort((a, b) => a.dir.localeCompare(b.dir));
       const owner = this.deps.claudeAccounts.find((a) => this.deps.index.get(sessionKey("claude", a.id, id)) !== undefined);
@@ -323,7 +367,7 @@ export class SessionManager {
       }
     }
     rows.sort((a, b) => b.sizeBytes - a.sizeBytes);
-    return { units: rows };
+    return { units: rows, subtreeBytes };
   }
 
   deleteUnit(body: unknown): DeleteUnitResult {
@@ -657,6 +701,11 @@ export class SessionManager {
 function untouched(home: string, family: ThreadFamily): boolean {
   const present = presentIds(home, family.threads.map((t) => t.id));
   return family.threads.every((t) => present.has(t.id) && (t.rolloutPath === null || lstatOrNull(t.rolloutPath) !== null));
+}
+
+/** A Codex thread's delete size: its rollout and its subagent threads' rollouts. */
+function codexDeleteBytes(family: ThreadFamily): number {
+  return family.threads.reduce((n, t) => n + (t.rolloutPath === null ? 0 : treeStats(t.rolloutPath).bytes), 0);
 }
 
 function obj(body: unknown): Body {

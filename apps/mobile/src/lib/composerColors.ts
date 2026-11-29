@@ -19,8 +19,10 @@ export interface ComposerColors {
   /** The box's 1px outline, and its step while focus is inside. */
   outline: string;
   outlineFocus: string;
-  /** Control outlines (web --input): the answer fields, the option marks, the outline button. */
-  input: string;
+  /** Control outlines (web --control-border): the answer fields and the option marks, 3:1 on the surface under them. */
+  controlBorder: string;
+  /** An input's placeholder where the web sets none: Tailwind's preflight draws it as the text color at 50%. */
+  fieldPlaceholder: string;
   /** Hover and selection fill (web --accent). */
   fill: string;
   /** The error card's fill and text (web bg-error-surface, text-error-foreground). */
@@ -45,7 +47,8 @@ export function composerColors(scheme: Scheme, p: Palette): ComposerColors {
     box: withAlpha(light ? p.surface : p.sunken, glassOpacity),
     outline: withAlpha(p.text, light ? 0.08 : 0.05),
     outlineFocus: withAlpha(p.text, light ? 0.22 : 0.16),
-    input: t.input,
+    controlBorder: t.controlBorder,
+    fieldPlaceholder: withAlpha(p.text, 0.5),
     fill: t.accent,
     errorSurface: withAlpha(p.danger, light ? 0.08 : 0.16),
     errorText: t.errorForeground,

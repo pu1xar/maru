@@ -39,8 +39,11 @@ export class ProjectStore {
   private positions = new Map<string, number>();
   /** `provider:id` -> order inside 고정됨, smaller first. */
   private pins = new Map<string, number>();
-  /** `provider:id` -> when the session went to 보관함 (ms). */
-  private archived = new Map<string, number>();
+  /**
+   * `provider:id` -> when the session went to 보관함 (ms) and its place there (smaller first). A
+   * session archived now takes a place above every other; the user's drops write the places.
+   */
+  private archived = new Map<string, { at: number; position: number }>();
 
   constructor(file: string) {
     if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -74,6 +77,13 @@ export class ProjectStore {
         archived_at INTEGER NOT NULL
       );
     `);
+    // 보관함's own order (DESIGN.md 6d): rows from before it had one start in archive-time order, newest first.
+    if (!this.db.prepare("PRAGMA table_info(session_archive)").all().some((c) => c.name === "position")) {
+      this.db.exec(`
+        ALTER TABLE session_archive ADD COLUMN position REAL NOT NULL DEFAULT 0;
+        UPDATE session_archive SET position = -archived_at;
+      `);
+    }
     for (const row of this.db.prepare("SELECT session_key, project_id FROM session_projects").all()) {
       this.assignments.set(String(row.session_key), String(row.project_id));
     }
@@ -83,8 +93,8 @@ export class ProjectStore {
     for (const row of this.db.prepare("SELECT session_key, position FROM session_pins").all()) {
       this.pins.set(String(row.session_key), Number(row.position));
     }
-    for (const row of this.db.prepare("SELECT session_key, archived_at FROM session_archive").all()) {
-      this.archived.set(String(row.session_key), Number(row.archived_at));
+    for (const row of this.db.prepare("SELECT session_key, archived_at, position FROM session_archive").all()) {
+      this.archived.set(String(row.session_key), { at: Number(row.archived_at), position: Number(row.position) });
     }
   }
 
@@ -294,7 +304,19 @@ export class ProjectStore {
 
   /** When the session went to 보관함 (ms), or null when it is not there. */
   archivedOf(provider: ProviderId, sessionId: string): number | null {
-    return this.archived.get(assignmentKey(provider, sessionId)) ?? null;
+    return this.archived.get(assignmentKey(provider, sessionId))?.at ?? null;
+  }
+
+  /** The session's place in 보관함 (smaller first), or null when it is not there. */
+  archivePositionOf(provider: ProviderId, sessionId: string): number | null {
+    return this.archived.get(assignmentKey(provider, sessionId))?.position ?? null;
+  }
+
+  /** A place above every row in 보관함. */
+  private topArchivePosition(): number {
+    let top = 0;
+    for (const a of this.archived.values()) top = Math.min(top, a.position);
+    return top - 1;
   }
 
   /**
@@ -309,13 +331,38 @@ export class ProjectStore {
     if (archived === this.archived.has(key)) return;
     if (archived) {
       const at = Date.now();
-      this.db.prepare("INSERT INTO session_archive (session_key, archived_at) VALUES (?, ?)").run(key, at);
-      this.archived.set(key, at);
+      const position = this.topArchivePosition();
+      this.db
+        .prepare("INSERT INTO session_archive (session_key, archived_at, position) VALUES (?, ?, ?)")
+        .run(key, at, position);
+      this.archived.set(key, { at, position });
     } else {
       this.db.prepare("DELETE FROM session_archive WHERE session_key = ?").run(key);
       this.archived.delete(key);
     }
     this.emit({ kind: "assignments", keys: [key] });
+  }
+
+  /**
+   * Put `keys` (`provider:id`) into 보관함 in this order, top first: the ones not archived yet are
+   * archived on the way (a drop of a Group row between archived rows). Archived sessions that are
+   * not listed keep their places. Only the archive rows change, as in archive().
+   */
+  orderArchive(keys: string[]): void {
+    checkKeys(keys);
+    const upsert = this.db.prepare(`INSERT INTO session_archive (session_key, archived_at, position) VALUES (?, ?, ?)
+      ON CONFLICT(session_key) DO UPDATE SET position = excluded.position`);
+    const now = Date.now();
+    this.db.exec("BEGIN");
+    try {
+      keys.forEach((key, i) => upsert.run(key, now, i));
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+    keys.forEach((key, i) => this.archived.set(key, { at: this.archived.get(key)?.at ?? now, position: i }));
+    this.emit({ kind: "assignments", keys });
   }
 
   /** Deletes the 보관함 rows of `keys`; the caller owns the transaction and the in-memory map. */

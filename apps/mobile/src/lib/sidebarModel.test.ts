@@ -4,13 +4,13 @@ import type { AccountUsage, SessionSummary, UsageSnapshot } from "@maru/shared";
 import { groupByProject } from "../../../web/src/model.ts";
 import {
   activityCounts,
-  filterLabel,
+  archiveMoves,
   groupMoves,
   headerBadges,
-  listEmptyText,
   listIsEmpty,
   rowIdOf,
   sidebarSections,
+  usageDetail,
   usageRows,
 } from "./sidebarModel.ts";
 
@@ -65,15 +65,9 @@ test("a pinned session's two rows have two ids", () => {
   assert.notEqual(rowIdOf("pinned", "claude:a:1"), rowIdOf("unassigned", "claude:a:1"));
 });
 
-test("the empty line and the filter label read as the web's", () => {
-  assert.equal(listEmptyText(false, false), null);
-  assert.equal(listEmptyText(true, false), "No sessions");
-  assert.equal(listEmptyText(true, true), "No matching sessions");
+test("the list is empty only when no group has a session", () => {
   assert.equal(listIsEmpty(groupByProject([], [], NO_FILTER)), true);
   assert.equal(listIsEmpty(groupByProject([s({})], [], NO_FILTER)), false);
-  assert.equal(filterLabel("all", false), "Filter");
-  assert.equal(filterLabel("codex", true), "Filter: Codex only, Open sessions only");
-  assert.equal(filterLabel("all", true), "Filter: Open sessions only");
 });
 
 const account = (o: Partial<AccountUsage>): AccountUsage =>
@@ -100,6 +94,29 @@ test("usage rows: FREE hidden, 5h grey over 7d by how close the limit is, empty 
   assert.equal(rows[0]!.label, "a");
   assert.equal(rows[0]!.summary, "claude-a, 5h 77%, 7d 91%");
   assert.deepEqual(usageRows(null, 0), []);
+});
+
+test("the usage press says what the web's hover card says: the windows, why none, the stale note", () => {
+  const win = [
+    { id: "5h", minutes: 300, usedPercent: 77, resetsAt: null },
+    { id: "7d", minutes: 10080, usedPercent: 40, resetsAt: null },
+  ];
+  assert.deepEqual(usageDetail(account({ windows: win }), 0), ["5h 77%", "7d 40%"]);
+  assert.deepEqual(usageDetail(account({ windows: win, stale: true }), 0), ["5h 77%", "7d 40%", "Data older than 6 hours"]);
+  assert.deepEqual(usageDetail(account({ status: "expired", windows: [] }), 0), ["Token expired"]);
+  assert.deepEqual(usageDetail(account({ status: "rate_limited", windows: win }), 0), ["5h 77%", "7d 40%", "Rate limited"]);
+  assert.deepEqual(usageDetail(account({ status: "error", error: "HTTP 500", windows: [] }), 0), ["HTTP 500"]);
+  assert.deepEqual(usageDetail(account({ status: "no_data", windows: [] }), 0), ["No data yet"]);
+});
+
+test("an archived row's long-press moves are Archive's full order one place up or down, null at the ends", () => {
+  const a = (id: string, archivePosition: number | null) => s({ key: `claude:x:${id}`, id, archivedAt: archivePosition === null ? null : 10, archivePosition });
+  // Handed over out of order, with a session that is not archived and a subagent thread.
+  const sessions = [a("c", 2), a("a", 0), a("n", null), a("b", 1), s({ key: "claude:x:t", id: "t", archivedAt: 5, archivePosition: 9, parentKey: "claude:x:a" })];
+  assert.deepEqual(archiveMoves(sessions, "claude:x:a"), { up: null, down: ["claude:b", "claude:a", "claude:c"] });
+  assert.deepEqual(archiveMoves(sessions, "claude:x:b"), { up: ["claude:b", "claude:a", "claude:c"], down: ["claude:a", "claude:c", "claude:b"] });
+  assert.deepEqual(archiveMoves(sessions, "claude:x:c"), { up: ["claude:a", "claude:c", "claude:b"], down: null });
+  assert.deepEqual(archiveMoves(sessions, "claude:x:n"), { up: null, down: null });
 });
 
 test("a Group's long-press moves are the full order one place up or down, null at the ends", () => {

@@ -7,6 +7,7 @@
   --theme-light-muted-foreground: #62626d;
   --theme-light-border: #e4e4e7;
   --theme-light-input: #d4d4d8;
+  --theme-light-control-border: #8c8c95;
   --theme-light-primary: #3568b2;
   --theme-light-primary-foreground: #ffffff;
   --theme-light-accent: #f4f4f5;
@@ -28,6 +29,7 @@
   --theme-dark-muted-foreground: #a1a1a1;
   --theme-dark-border: rgba(255, 255, 255, 0.08);
   --theme-dark-input: rgba(255, 255, 255, 0.11);
+  --theme-dark-control-border: rgba(255, 255, 255, 0.38);
   --theme-dark-primary: #346bf1;
   --theme-dark-primary-foreground: #ffffff;
   --theme-dark-accent: rgba(255, 255, 255, 0.04);

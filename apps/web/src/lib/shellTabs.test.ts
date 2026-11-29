@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ShellInfo } from "@maru/shared";
-import { afterClose, cycleShell, lastActiveShell, newShellCwd, pickActive, rememberActiveShell, shellLabels } from "./shellTabs.ts";
+import { afterClose, cycleShell, pickActive, shellLabels } from "./shellTabs.ts";
 
 const sh = (id: string, command = "zsh"): ShellInfo => ({ id, cwd: "/", createdAt: 0, command, path: "/", clients: 0 });
 
@@ -31,17 +31,3 @@ test("labels number shells that run the same command", () => {
   assert.deepEqual([...shellLabels([sh("a"), sh("b", "vim"), sh("c")]).values()], ["zsh 1", "vim", "zsh 2"]);
 });
 
-test("a new shell starts in the covered session's folder when that is an absolute path, else in home (null)", () => {
-  assert.equal(newShellCwd("/Users/u/projects/x"), "/Users/u/projects/x");
-  assert.equal(newShellCwd(null), null);
-  assert.equal(newShellCwd(undefined), null);
-  assert.equal(newShellCwd(""), null);
-  assert.equal(newShellCwd("relative/dir"), null);
-});
-
-test("the last shown tab is remembered for the next open", () => {
-  assert.equal(lastActiveShell(), null);
-  rememberActiveShell("sh-x");
-  assert.equal(lastActiveShell(), "sh-x");
-  rememberActiveShell(null);
-});

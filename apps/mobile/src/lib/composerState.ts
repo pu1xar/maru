@@ -6,6 +6,8 @@ import type { SessionSummary } from "@maru/shared";
 import { messageToSend } from "../../../../packages/shared/src/messageText.ts";
 import { SUBAGENT_BLOCK, sendBlock, type SendBlock } from "../../../web/src/components/chat/sendBlock.logic.ts";
 import { attachmentsToSend, type UploadState } from "../../../web/src/lib/composerAttachments.logic.ts";
+import { sendButtonAction, type WhileRunning } from "../../../web/src/lib/composerKeys.logic.ts";
+import { canSendNow } from "../../../web/src/lib/queuedMessages.logic.ts";
 
 export interface ComposerState {
   /** Why the field is locked (no session, a subagent, the terminal holds it); null when it takes text. */
@@ -28,6 +30,22 @@ export interface ComposerState {
 }
 
 export const OFFLINE_NOTE = "Disconnected from server";
+
+/**
+ * What the send button does for the open session: a tap follows the While a turn is running
+ * setting, a long press (`other`) the other way. Only a Claude turn this server runs has a way to
+ * wait (canSendNow), so every other session sends as before.
+ */
+export function sendWay(session: SessionSummary | null, readOnly: string | null | undefined, whileRunning: WhileRunning, other = false): "send" | "queue" | "send-now" {
+  const claudeTurn = session !== null && !readOnly && canSendNow(session, Boolean(session.parentKey));
+  return sendButtonAction(whileRunning, claudeTurn, other);
+}
+
+/** The accessibility words of the send button: what a tap does and what a long press does. */
+export function sendLabels(way: "send" | "queue" | "send-now"): { label: string; hint: string | undefined } {
+  if (way === "send") return { label: "Send", hint: undefined };
+  return way === "send-now" ? { label: "Send now", hint: "Long press to queue" } : { label: "Queue", hint: "Long press to send now" };
+}
 
 export function composerState(input: {
   session: SessionSummary | null;

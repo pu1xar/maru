@@ -486,7 +486,8 @@ export type TimelineLatestRun = Pick<
   "runId" | "status" | "startedAt" | "completedAt" | "turnEnded"
 >;
 
-const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
+/** The running turn's activity row (working on a tool, thinking); the rows after it belong to it too. */
+export const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;

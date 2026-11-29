@@ -4,6 +4,7 @@
 import { StyleSheet } from "react-native";
 import { MessageSquareTextIcon, SquareTerminalIcon } from "lucide-react-native";
 import type { ViewMode } from "../../../../web/src/lib/viewMode.logic.ts";
+import { HEADER_CONTROL_PX, HEADER_ICON_PX } from "../../../../web/src/lib/headerControls.logic.ts";
 import { usePalette } from "../../theme.ts";
 import { Press } from "../Press.tsx";
 
@@ -18,11 +19,11 @@ export function ViewModeToggle(props: { mode: ViewMode; onChange: (mode: ViewMod
       accessibilityLabel={chat ? "Chat view, switch to terminal" : "Terminal view, switch to chat"}
       style={styles.button}
     >
-      {chat ? <MessageSquareTextIcon size={20} color={p.text} /> : <SquareTerminalIcon size={20} color={p.text} />}
+      {chat ? <MessageSquareTextIcon size={HEADER_ICON_PX} color={p.text} /> : <SquareTerminalIcon size={HEADER_ICON_PX} color={p.text} />}
     </Press>
   );
 }
 
 const styles = StyleSheet.create({
-  button: { width: 32, height: 32, alignItems: "center", justifyContent: "center", borderRadius: 8 },
+  button: { width: HEADER_CONTROL_PX, height: HEADER_CONTROL_PX, alignItems: "center", justifyContent: "center", borderRadius: 8 },
 });

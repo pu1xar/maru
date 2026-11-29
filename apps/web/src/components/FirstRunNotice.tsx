@@ -36,7 +36,7 @@ export function FirstRunNotice({ listEmpty }: { listEmpty: boolean }) {
           : "Your session list is empty. maru lists only the sessions you choose: start a new session, or press Add existing session in the sidebar to pick sessions from your accounts."}
       </p>
       <Button size="sm" variant={noAccounts ? "default" : "outline"} onClick={() => openSettings("accounts")}>
-        Set up accounts
+        {noAccounts ? "Add an account" : "Manage accounts"}
       </Button>
     </div>
   );

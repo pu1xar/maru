@@ -43,7 +43,15 @@ export interface DeviceInfo {
 //   everything else the web listener serves, for a desktop token only (not /api/devices*)
 //   GET    /ota/manifest, /ota/assets/<key>   Expo Updates protocol 1, with the update token the APK
 //                                  was built with (not a device token)
-export interface DeviceList { devices: DeviceInfo[] }
+export interface DeviceList {
+  devices: DeviceInfo[];
+  /**
+   * Whether the server has a device listener (`MARU_DEVICE_PORT`). When false the pairing stream
+   * answers 503, so the page turns the Connect buttons off and says why; absent from an older
+   * server (taken as true).
+   */
+  pairingAvailable?: boolean;
+}
 
 export interface PairingOffer {
   /** `maru://pair?server=<url>&code=<code>`: the QR content and the text to paste in the app. */

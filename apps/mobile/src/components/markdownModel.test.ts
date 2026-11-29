@@ -2,14 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Lexer, type Token, type Tokens } from "marked";
 import { CJK_EMPHASIS_CASES } from "../../../web/src/t3-shared/cjkEmphasisCases.ts";
-import { lexMarkdown, blockGaps, codeLanguage, codeMeta, inlineCodeBox, inlineCodeFitsBox, listGutter, listItemGap, listMarker, lowerAlpha, lowerRoman, markdownLeafStarts, tableColumnWidths, tildesAsText, withAlpha } from "./markdownModel.ts";
+import { lexMarkdown, blockGaps, codeLanguage, codeMeta, inlineCodeBox, inlineCodeFitsBox, listGutter, listItemGap, listMarker, lowerAlpha, lowerRoman, markdownLeafStarts, tableColumnWidths, tildesAsText, withAlpha, codeMinEm } from "./markdownModel.ts";
 
-test("inline code box takes the web's border, radius and padding at the text size", () => {
+test("inline code box stays inside its text line", () => {
   const b = inlineCodeBox(15);
-  assert.equal(b.radius, 4);
-  assert.equal(b.border, 1);
-  assert.equal(b.paddingHorizontal, 5);
-  assert.equal(b.paddingVertical, 2);
   assert.ok(b.lineHeight + 2 * b.paddingVertical + 2 * b.border <= 24, "the box stays inside the 15pt line");
   assert.ok(b.drop > 0);
 });
@@ -273,7 +269,7 @@ test("a column is capped at 24rem however long the cell", () => {
   assert.equal(small[1], 384);
 });
 
-test("Korean cells may break anywhere, so a long Korean cell has a narrow minimum", () => {
+test("a long Korean cell still fits the lane: its minimum is its longest word", () => {
   const korean = "한글로 길게 쓴 설명이 칸 안에서 줄바꿈된다 ".repeat(6).trim();
   const w = tableColumnWidths(tableOf(`| 이름 | 설명 |\n|---|---|\n| 가 | ${korean} |\n`), 14, 280);
   assert.ok(Math.abs(total(w) - 280) < 0.01, "fits the lane without scrolling");
@@ -296,4 +292,30 @@ test("empty cells and an all-empty table give finite widths", () => {
   assert.ok(w.every(Number.isFinite));
   const e = tableColumnWidths(tableOf("|  |\n|---|\n|  |\n"), 14, 300);
   assert.ok(e.every(Number.isFinite) && e.length === 1);
+});
+
+test("a Korean label column is not squeezed to one character next to long code paths (user report 2026-11-25)", () => {
+  const md = [
+    "| 조건 | 해당 후보 |",
+    "|---|---|",
+    "| 로그인 계정이 필요 | samsung `sso/jwt`, erms `qna/list`, lina 계약, 청구 API(`/api/contract/v1/*`) |",
+    "| 실제 상태를 바꾸는 쓰기라 별도 승인 필요 | erms 상담 등록(`qna/web/apply`). 실제 고객센터에 문의가 들어갑니다. samsung ga의 잠금 해제, 비밀번호 변경. RoE상 리계열은 자동 금지입니다 |",
+    "| 서버 오류 | lina `api.lina /public/marketing/v1/admin/event/detail/{eventId}` |",
+    "",
+  ].join("\n");
+  const w = tableColumnWidths(tableOf(md), 14, 360);
+  assert.ok(Math.abs(total(w) - 360) < 0.01, `fits the lane: ${w.map(Math.round)}`);
+  assert.ok(w[0]! >= 3 * 14, `the label column holds at least its longest word: ${w.map(Math.round)}`);
+  assert.ok(w[0]! > 90, `and gets a share of the room: ${w.map(Math.round)}`);
+});
+
+test("a code span's minimum is its widest character, as the web's overflow-wrap: anywhere in a cell", () => {
+  assert.equal(codeMinEm("/api/contract/v1/*"), 0.6);
+  assert.equal(codeMinEm("경로"), 1);
+});
+
+test("a short column keeps its content on one line", () => {
+  const long = "word ".repeat(40).trim();
+  const w = tableColumnWidths(tableOf(`| 점수 | 요지 |\n|---|---|\n| 74 | ${long} |\n`), 14, 300);
+  assert.ok(w[0]! >= 2 * 14, "the score column is as wide as its header");
 });

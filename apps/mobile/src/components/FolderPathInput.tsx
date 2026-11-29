@@ -85,6 +85,7 @@ export function FolderPathInput(props: {
         returnKeyType="done"
         placeholder="~/projects/..."
         accessibilityLabel="Working folder"
+        invalid={kind !== "empty" && !!view.reason}
       />
       {rows.length > 0 ? (
         <View style={[styles.list, { backgroundColor: p.surface, borderColor: p.border }]}>
@@ -127,7 +128,7 @@ export function FolderPathInput(props: {
             </>
           ) : view.checking ? (
             <>
-              <ActivityIndicator size="small" color={p.muted} />
+              <ActivityIndicator size="small" color={p.muted} style={{ transform: [{ scale: 0.6 }] }} />
               <Text style={[ui.xs, { color: p.muted }]}>Reading folder</Text>
             </>
           ) : null}

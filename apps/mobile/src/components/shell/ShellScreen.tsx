@@ -17,8 +17,6 @@ import { usePalette } from "../../theme.ts";
 import { Press } from "../Press.tsx";
 import { useSidebarColors } from "../sidebar/useSidebarColors.ts";
 import { Btn } from "../ui/Btn.tsx";
-import { EmptyState } from "../ui/EmptyState.tsx";
-import { ErrorBox } from "../ui/Notices.tsx";
 import { Text } from "../ui/Text.tsx";
 import { ui } from "../ui/metrics.ts";
 import { useChrome } from "../ui/useChrome.ts";
@@ -43,6 +41,7 @@ export function ShellScreen(props: {
 }) {
   const { shells: list, creating, store } = props.shells;
   const p = usePalette();
+  const c = useChrome();
   const sc = useSidebarColors();
   const look = useShellLook(props.lookKey);
   const [error, setError] = useState<string | null>(null);
@@ -115,25 +114,31 @@ export function ShellScreen(props: {
           accessibilityState={{ disabled: creating, busy: creating }}
           style={styles.plus}
         >
-          {creating ? <ActivityIndicator size="small" color={p.muted} /> : <PlusIcon size={20} color={p.muted} />}
+          {creating ? <ActivityIndicator size="small" color={p.muted} style={styles.spinner} /> : <PlusIcon size={16} color={p.muted} />}
         </Press>
       </View>
       <View style={[styles.fill, { backgroundColor: p.bg }]}>
-        {error ? <ErrorBox message={error} /> : null}
+        {error ? (
+          // absolute inset-x-3 top-3 rounded-md border bg-popover px-3 py-2 text-xs text-error-foreground.
+          <View accessibilityRole="alert" style={[styles.error, { backgroundColor: p.surface, borderColor: p.border }]}>
+            <Text style={[ui.xs, { color: c.errorForeground }]}>{error}</Text>
+          </View>
+        ) : null}
         {list === null ? (
           <View style={styles.center}>
-            <ActivityIndicator size="small" color={p.muted} />
+            <ActivityIndicator size="small" color={p.muted} style={styles.spinner} />
           </View>
         ) : shell ? (
           <ShellView key={shell.id} pairing={props.pairing} shell={shell} look={look} bottomInset={props.bottomInset} onGone={(id) => gone(id)} />
         ) : creating ? (
           <View style={styles.center}>
-            <ActivityIndicator size="small" color={p.muted} />
+            <ActivityIndicator size="small" color={p.muted} style={styles.spinner} />
           </View>
         ) : (
-          <EmptyState scale="ui" title="No shells">
-            <Btn variant="outline" label="New shell" icon={<PlusIcon size={18} color={p.muted} />} onPress={() => void create()} />
-          </EmptyState>
+          // The web shows the one button alone, no title.
+          <View style={styles.center}>
+            <Btn variant="outline" size="sm" label="New shell" icon={<PlusIcon size={16} color={p.muted} />} onPress={() => void create()} />
+          </View>
         )}
       </View>
     </View>
@@ -155,14 +160,14 @@ function ShellTab(props: { shell: ShellInfo; index: number; label: string; activ
         android_ripple={{ color: c.accent }}
         style={styles.tabLabel}
       >
-        <Text style={[ui.xs, styles.tabIndex, { color: p.muted }]}>{props.index + 1}</Text>
+        <Text style={[ui.sm, styles.tabIndex, { color: p.muted }]}>{props.index + 1}</Text>
         <Text numberOfLines={1} style={[styles.tabText, { color: props.active ? p.text : p.muted }]}>
           {label}
         </Text>
       </Press>
       {props.active ? (
         <Press onPress={props.onEnd} hitSlop={4} accessibilityRole="button" accessibilityLabel={`End shell: ${label}`} style={styles.end}>
-          <XIcon size={16} color={p.muted} />
+          <XIcon size={14} color={p.muted} />
         </Press>
       ) : null}
     </View>
@@ -171,6 +176,9 @@ function ShellTab(props: { shell: ShellInfo; index: number; label: string; activ
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  // Spinner size-4: the 20 indicator at 0.8.
+  spinner: { transform: [{ scale: 0.8 }] },
+  error: { position: "absolute", left: 12, right: 12, top: 12, zIndex: 10, borderRadius: 6, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 8 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   // The header's place: 44 under the status bar, the surface of the sidebar, a line under it.
   bar: { flexDirection: "row", alignItems: "stretch", borderBottomWidth: 1 },
@@ -178,7 +186,7 @@ const styles = StyleSheet.create({
   tabs: { flex: 1, minWidth: 0 },
   tabsContent: { alignItems: "stretch" },
   // The shown tab joins the terminal under it: it has no bottom line.
-  tab: { flexDirection: "row", alignItems: "center", minWidth: 112, maxWidth: 192, paddingLeft: 12, paddingRight: 4, borderRightWidth: 1, borderBottomWidth: 1, marginBottom: -1 },
+  tab: { flexDirection: "row", alignItems: "center", minWidth: 112, maxWidth: 192, paddingLeft: 12, paddingRight: 6, borderRightWidth: 1, borderBottomWidth: 1, marginBottom: -1 },
   tabLabel: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "stretch" },
   tabIndex: { fontVariant: ["tabular-nums"], opacity: 0.7 },
   // font-mono text-xs.

@@ -44,12 +44,11 @@ export function shellLabels(shells: readonly ShellInfo[]): Map<string, string> {
 }
 
 /**
- * The folder a new shell starts in: the folder of the session the screen covers (the focused
- * pane's in the split view), or null (the server uses the home folder) when there is none or it is
- * not an absolute path.
+ * The folder a new shell starts in: always null, so the server opens it in the home folder (`~`),
+ * whatever session is on screen (user request 2026-11-27; it used to start in the session's folder).
  */
-export function newShellCwd(sessionCwd: string | null | undefined): string | null {
-  return sessionCwd && sessionCwd.startsWith("/") ? sessionCwd : null;
+export function newShellCwd(_sessionCwd: string | null | undefined): string | null {
+  return null;
 }
 
 /**

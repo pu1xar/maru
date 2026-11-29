@@ -2,7 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { OrchestrationV2ProjectedTurnItem, PendingSend } from "@maru/shared";
 import {
-  addedQueuedIds, canSendNow, deliveredIds, hasQueuedForSendNow, isSendNowKey, mergeRecalled, queuedAttachments, queuedStateLabel, recallableIds, sendBringsEnd, shownQueued,
+  addedQueuedIds, canSendNow, deliveredIds, hasQueuedForSendNow, isSendNowKey, mergeRecalled, queuedAttachments, recallableIds, sendBringsEnd, shownQueued,
 } from "./queuedMessages.logic.ts";
 
 const send = (id: string, state: PendingSend["state"], recall = state === "queued"): PendingSend => ({
@@ -65,10 +65,6 @@ describe("rows to draw", () => {
 test("recallableIds: what ↑ takes back, oldest first, without the ones already on their way", () => {
   const sends = [send("a", "queued"), send("b", "sending"), send("c", "failed", true), send("d", "queued")];
   assert.deepEqual(recallableIds(sends, new Set(["d"])), ["a", "c"]);
-});
-
-test("state labels", () => {
-  assert.deepEqual((["sending", "queued", "taken", "failed"] as const).map((st) => queuedStateLabel(send("x", st))), ["Sending", "Queued", "Delivered", "Not sent"]);
 });
 
 test("queuedAttachments: a picture draws from the server's image, a file is a name row with its path", () => {

@@ -205,6 +205,28 @@ test("the trash threshold counts subtrees in every account: a small transcript w
   await rejectsWith(r.manage.restoreTrash({ key: item.key }), 404);
 });
 
+test("the delete preview reads each target the way the delete reads it, and says why one cannot be read", async (t) => {
+  const r = rig(t);
+  const small = randomUUID();
+  const bigSub = randomUUID();
+  const missing = randomUUID();
+  const smallFile = writeTranscript(r.accounts[0]!.dir, ENC, small, conversation(small));
+  writeTranscript(r.accounts[0]!.dir, ENC, bigSub, conversation(bigSub));
+  writeFile(path.join(r.accounts[1]!.dir, "projects", ENC, bigSub, "subagents", "agent-0123456789abcdef0.jsonl"), TRASH_THRESHOLD_BYTES);
+  const before = snapshot(r.root);
+
+  const { items } = r.manage.previewDelete({ targets: [del(small), del(bigSub), del(missing)] });
+  assert.deepEqual(items.map((i) => [i.id, i.outcome, i.problem === null]), [[small, "purge", true], [bigSub, "trash", true], [missing, null, false]]);
+  assert.equal(items[0]!.sizeBytes, fs.statSync(smallFile).size);
+  assert.ok(items[1]!.sizeBytes! > TRASH_THRESHOLD_BYTES, "the subtree in the other account counts");
+  assert.equal(items[2]!.sizeBytes, null);
+  assert.deepEqual(snapshot(r.root), before, "a preview changes nothing");
+  // What the preview said is what the delete does.
+  assert.equal((await r.manage.deleteSession(del(small))).sizeBytes, items[0]!.sizeBytes);
+  assert.equal((await r.manage.deleteSession(del(bigSub))).sizeBytes, items[1]!.sizeBytes);
+  await rejectsWith(() => r.manage.previewDelete({ targets: "x" }), 400);
+});
+
 test("purging a trash entry names the session, whose state rows may then go", async (t) => {
   const r = rig(t);
   const sid = randomUUID();
@@ -335,6 +357,7 @@ test("units: subagents and outermost workflows across accounts, deleted one at a
   assert.deepEqual([units.totalBytes, units.unitBytes, units.remainderBytes, units.locked, units.open], [1215, 1205, 10, true, false]);
   const all = r.manage.allUnits();
   assert.deepEqual(all.units.map((u) => [u.id, u.unitId, u.account]), [[sid, "agent-0123456789abcdef0", "claude-a"], [sid, "wf_12345678-abc", "claude-a"]]);
+  assert.deepEqual(all.subtreeBytes, { [sid]: 1215 }, "every session's subtree total, the part of a delete's size beyond the transcript");
 
   // A lock guards the whole session, not its units.
   const w = r.manage.deleteUnit({ provider: "claude", account: "claude-a", id: sid, kind: "workflow", unitId: "wf_12345678-abc" });

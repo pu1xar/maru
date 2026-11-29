@@ -5,6 +5,7 @@
 // list, effort line and `thread.configure` as `/model`, DESIGN.md 6m) instead of T3's popover.
 import { optionFor, type ProviderId, type ThreadProjectionState } from "@maru/shared";
 import { ChevronUpIcon } from "lucide-react";
+import { memo } from "react";
 
 import { composerModelLabel } from "~/lib/modelLabel";
 import { useCodexModelOptions } from "~/lib/modelOptionsCache";
@@ -16,7 +17,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
  * The button beside the send button: the session's model ("Opus 5.5") and, from the sm width up,
  * its effort word. It shrinks and truncates the model name before anything else in the row moves.
  */
-export function ComposerModelButton(props: {
+export const ComposerModelButton = memo(function ComposerModelButton(props: {
   state: ThreadProjectionState | null;
   provider: ProviderId;
   /** The session's key; a Codex session's account list gives the button its display name. */
@@ -61,4 +62,4 @@ export function ComposerModelButton(props: {
       </TooltipPopup>
     </Tooltip>
   );
-}
+});

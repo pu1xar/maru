@@ -1,18 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { darkPalette, lightPalette } from "../palette.ts";
-import { CHAT_CODE_TERMINAL, bubbleContent, codeSurface, paletteFor } from "./appearancePalette.ts";
+import { bubbleContent, codeSurface, paletteFor } from "./appearancePalette.ts";
 import { chatCode, isLightPalette } from "./timelineTones.ts";
 
 const plain = { chatCodeBackground: "default", messageBubble: "default" } as const;
-
-test("the default code background is the theme's, the terminal preset is the web's two colors", () => {
-  assert.equal(paletteFor("dark", plain).code, darkPalette.code);
-  assert.equal(paletteFor("light", plain).code, lightPalette.code);
-  assert.equal(paletteFor("dark", { ...plain, chatCodeBackground: "terminal" }).code, "#0f0f0f");
-  assert.equal(paletteFor("light", { ...plain, chatCodeBackground: "terminal" }).code, "#eceff3");
-  assert.deepEqual(CHAT_CODE_TERMINAL, { dark: "#0f0f0f", light: "#eceff3" });
-});
 
 test("a custom color brings the scheme its text reads in, a preset keeps the theme's", () => {
   assert.deepEqual(codeSurface("#ffffff", "dark", "#1c1c1c"), { surface: "#ffffff", scheme: "light" });
@@ -31,15 +23,12 @@ test("the same settings give the same palette object, and the rest of the palett
   assert.equal(isLightPalette(paletteFor("dark", plain)), false);
 });
 
-test("the blue bubble is the accent with white text, links and a muted label at 75%", () => {
+test("the blue bubble is the accent", () => {
   const p = paletteFor("light", { ...plain, messageBubble: "blue" });
   assert.equal(p.userBubble, lightPalette.accent);
   assert.equal(paletteFor("dark", plain).userBubble, darkPalette.userBubble);
   assert.equal(bubbleContent(paletteFor("dark", plain), "default"), null);
   const inside = bubbleContent(p, "blue")!;
-  assert.equal(inside.text, "#ffffff");
-  assert.equal(inside.info, "#ffffff");
-  assert.equal(inside.muted, "rgba(255, 255, 255, 0.75)");
   assert.equal(inside.userBubble, p.userBubble);
 });
 

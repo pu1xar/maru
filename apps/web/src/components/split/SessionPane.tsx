@@ -131,7 +131,7 @@ function SessionPaneBody(props: SessionPaneProps & { session: SessionSummary; co
                 <TooltipTrigger
                   render={
                     <Button
-                      size="xs"
+                      size="chrome"
                       variant={agentsShown ? "secondary" : "ghost-muted"}
                       aria-label={running && !sheetOpen ? `Activity, ${running} running` : "Activity"}
                       onClick={() => {
@@ -139,7 +139,7 @@ function SessionPaneBody(props: SessionPaneProps & { session: SessionSummary; co
                         panel.activate(AGENTS_TAB);
                         setSheetOpen(true);
                       }}
-                      className="gap-1 px-1.5 tabular-nums"
+                      className="tabular-nums"
                     />
                   }
                 >

@@ -26,19 +26,20 @@ export function externalWebHref(url: string | undefined): string | null {
  * One section of an opened row, in the kinds the web's inspector draws (V2ItemInspector):
  * command   a command or a search pattern, monospace at 85%
  * args      a tool's `key value` lines: the key muted, the value at 85% (a JSON value is flagged)
- * output    tool output and notice text, monospace muted (85% when it is a JSON document)
+ * output    tool output and notice text, monospace muted (85% when it is a JSON document); `framed` is a tool's own
+ *           output (web TOOL_OUTPUT_FRAME), `call` marks the parts of one tool call (command, arguments, output, exit code)
  * plain     a read's file text or a skill's arguments, monospace muted
  * failure   an exit code in the error color
  * path      a changed file's path with its +/- counts
  * changes   a file change's operations, one per line
- * diff      a unified diff, drawn line by line with +/- colors
+ * diff      a unified diff, drawn line by line with +/- colors; `path` is the change's file, whose language colors the lines
  * markdown  reasoning
  * files     a file search's hits: `path:line:column` and the matching line
  * web       a web search's hits: title, the link when it is a web address, and the snippet
  */
 export type DetailBlock =
-  | { kind: "command" | "output" | "plain" | "failure" | "diff" | "markdown"; text: string; json?: boolean }
-  | { kind: "args"; items: Array<{ key: string; value: string; json: boolean }> }
+  | { kind: "command" | "output" | "plain" | "failure" | "diff" | "markdown"; text: string; path?: string; json?: boolean; framed?: boolean; call?: boolean }
+  | { kind: "args"; items: Array<{ key: string; value: string; json: boolean }>; call?: boolean }
   | { kind: "path"; text: string; counts: { add: string; del: string } | null }
   | { kind: "changes"; items: string[] }
   | { kind: "files"; items: Array<{ label: string; preview?: string }> }
@@ -95,16 +96,16 @@ export function workEntryDetail(entry: TimelineWorkEntry, workspaceRoot: string 
   return blocks;
 }
 
-function push(blocks: DetailBlock[], kind: "command" | "output" | "markdown", text: string | null | undefined): void {
-  if (text && text.trim()) blocks.push(kind === "output" ? { kind, text, json: isJsonDocumentText(text) } : { kind, text });
+function push(blocks: DetailBlock[], kind: "command" | "output" | "markdown", text: string | null | undefined, extra: { framed?: boolean; call?: boolean } = {}): void {
+  if (text && text.trim()) blocks.push(kind === "output" ? { kind, text, json: isJsonDocumentText(text), ...extra } : { kind, text, ...extra });
 }
 
 /** Tool input as the inspector lists it: the command, `key value` lines, or the raw value. */
 function callBlocks(blocks: DetailBlock[], input: { command?: string; args?: unknown }): void {
   const call = toolCallLines(input);
-  if (call.command) blocks.push({ kind: "command", text: call.command });
-  if (call.args) blocks.push({ kind: "args", items: call.args.map(([key, value]) => ({ key, value, json: isJsonDocumentText(value) })) });
-  push(blocks, "output", call.argsText);
+  if (call.command) blocks.push({ kind: "command", text: call.command, call: true });
+  if (call.args) blocks.push({ kind: "args", items: call.args.map(([key, value]) => ({ key, value, json: isJsonDocumentText(value) })), call: true });
+  push(blocks, "output", call.argsText, { call: true });
 }
 
 function itemBlocks(item: OrchestrationV2TurnItem, workspaceRoot: string | undefined): DetailBlock[] {
@@ -115,8 +116,8 @@ function itemBlocks(item: OrchestrationV2TurnItem, workspaceRoot: string | undef
       break;
     case "command_execution":
       callBlocks(blocks, { command: item.input });
-      push(blocks, "output", turnItemOutputText(item));
-      if (item.exitCode !== undefined && item.exitCode !== 0) blocks.push({ kind: "failure", text: `exit ${item.exitCode}` });
+      push(blocks, "output", turnItemOutputText(item), { framed: true, call: true });
+      if (item.exitCode !== undefined && item.exitCode !== 0) blocks.push({ kind: "failure", text: `exit ${item.exitCode}`, call: true });
       break;
     case "file_change": {
       const counted = item.additions !== undefined || item.deletions !== undefined;
@@ -125,7 +126,7 @@ function itemBlocks(item: OrchestrationV2TurnItem, workspaceRoot: string | undef
         text: formatWorkspaceRelativePath(item.fileName, workspaceRoot),
         counts: counted ? { add: `+${DIFF_COUNT_FORMAT.format(item.additions ?? 0)}`, del: `-${DIFF_COUNT_FORMAT.format(item.deletions ?? 0)}` } : null,
       });
-      if (item.diffStr?.trim()) blocks.push({ kind: "diff", text: item.diffStr });
+      if (item.diffStr?.trim()) blocks.push({ kind: "diff", text: item.diffStr, path: item.fileName });
       if (item.changes?.length) {
         blocks.push({
           kind: "changes",
@@ -166,7 +167,7 @@ function itemBlocks(item: OrchestrationV2TurnItem, workspaceRoot: string | undef
       break;
     case "dynamic_tool":
       callBlocks(blocks, { args: item.input });
-      push(blocks, "output", turnItemOutputText(item));
+      push(blocks, "output", turnItemOutputText(item), { framed: true, call: true });
       break;
     case "approval_request":
       push(blocks, "output", item.prompt);

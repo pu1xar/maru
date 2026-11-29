@@ -61,7 +61,7 @@ export async function waitFor(fn, ms, what) {
 }
 
 /** The maru server on `port`, state and accounts under `root`. Returns { child, home }. */
-export async function startServer({ root, port, claudeDir }) {
+export async function startServer({ root, port, claudeDir, nodeArgs = [] }) {
   const home = path.join(root, "home");
   fs.mkdirSync(home, { recursive: true });
   const config = path.join(root, "config.json");
@@ -79,7 +79,7 @@ export async function startServer({ root, port, claudeDir }) {
     MARU_SHELL_SOCKET: path.join(state, "shell.sock"),
     MARU_TRASH: path.join(root, "trash"),
   };
-  const child = start("node", [path.join(REPO, "apps/server/src/main.ts")], { cwd: REPO, env });
+  const child = start("node", [...nodeArgs, path.join(REPO, "apps/server/src/main.ts")], { cwd: REPO, env });
   let log = "";
   child.stdout.on("data", (d) => (log += d));
   child.stderr.on("data", (d) => (log += d));

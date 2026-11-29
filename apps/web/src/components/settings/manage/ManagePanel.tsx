@@ -7,10 +7,12 @@
 // account, in the user's list or not, and the orphans (DESIGN.md 6d, 6); each write goes to this
 // app's server one session at a time (sessionManage.ts); the dashboard's message log and T3 link
 // give way to the conversation view. The table is a size container (`manage`): its columns fold by
-// its own width (ManageRows.tsx).
-import type { AccountInfo, OrphanList, SessionAgentsResponse, SessionSummary, SessionUnits, UnitRow } from "@maru/shared";
+// its own width (ManageRows.tsx). Selection (Gmail's way): the header box takes the page, "Select
+// all N matching" takes every row the view, search and filter match on every page, and the
+// selection bar covers the table's head row, so it neither pushes the table nor leaves the screen.
+import type { AccountInfo, DeleteUnitResult, OrphanList, SessionAgentsResponse, SessionSummary, SessionUnits, UnitRow } from "@maru/shared";
 import { TRASH_THRESHOLD_BYTES } from "@maru/shared";
-import { ArrowDownIcon, ArrowUpIcon, FunnelIcon, MoreHorizontalIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, FunnelIcon, MoreHorizontalIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -21,6 +23,7 @@ import {
   chooseSession,
   deleteOrphan,
   deleteSession,
+  deleteUnit,
   describeError,
   fetchAccounts,
   fetchAllCandidates,
@@ -28,6 +31,7 @@ import {
   fetchOrphans,
   fetchSessionUnits,
   moveSession,
+  previewDelete,
   renameSession,
   resumeCommand,
 } from "~/projectsApi";
@@ -39,11 +43,12 @@ import { Checkbox } from "../../ui/checkbox";
 import { Input } from "../../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
+import { Spinner } from "../../ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../ui/table";
 import { toastManager } from "../../ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "../../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
-import { BulkRunDialog, type BulkJob } from "../BulkRunDialog";
+import { BulkRunDialog, type BulkJob, type BulkPlan } from "../BulkRunDialog";
 import {
   DEFAULT_MANAGE_SORT,
   facetCount,
@@ -70,9 +75,12 @@ import {
   sortRows,
   sortUnits,
   tildePath,
+  unitDeletable,
   unitGroupKey,
+  unitKey,
   unitKindOfView,
   unitLabelsOf,
+  viewNoun,
   visibleSelection,
   bulkNoun,
   migrateManageView,
@@ -91,7 +99,7 @@ import {
 import { Pager, formatSize } from "../parts";
 import { SettingsSection } from "../settingsLayout";
 import { DeleteUnitDialog, EMPTY_FIELDS, FilterForm, TrashModal, type FilterFields } from "./ManagePopovers";
-import { CELL, FIRST_CELL, HIDE_ID, HIDE_SIZE, HIDE_TS, LAST_CELL, SessionRowView, UnitRowView, type UnitLabel } from "./ManageRows";
+import { CELL, FIRST_CELL, HIDE_ACCOUNT, HIDE_ID, HIDE_SIZE, HIDE_TS, LAST_CELL, SessionRowView, UnitRowView, type UnitLabel } from "./ManageRows";
 import { plural } from "../../../lib/plural.ts";
 
 const PAGE_SIZE = 100;
@@ -139,6 +147,18 @@ async function deleteRow(r: ManageRow): Promise<DeleteResult> {
 
 const TRASH_NOTE = `Sessions over ${TRASH_THRESHOLD_BYTES / 1048576} MB go to Trash, the rest are permanently deleted right away`;
 
+/** One noun in the singular per view, for the counts under the table. */
+const VIEW_NOUN_ONE: Record<ManageView, string> = { all: "session", locked: "locked session", subagents: "subagent", workflows: "workflow", orphans: "orphan" };
+
+/** A load error by the source that failed, so each says what could not be read. */
+type LoadErrors = Partial<Record<"candidates" | "orphans" | "units", string>>;
+
+/** The item a keyboard user lands on after a delete: the row's next sibling, else the previous, else the table head. */
+function neighborKey(key: string, siblings: readonly string[]): string {
+  const i = siblings.indexOf(key);
+  return siblings[i + 1] ?? siblings[i - 1] ?? "";
+}
+
 /** Names for the units of one session, from its session-agents list (unitLabelsOf). */
 async function fetchUnitLabels(account: string, id: string): Promise<Map<string, UnitLabel>> {
   const res = await fetch(`/api/session-agents?${new URLSearchParams({ key: `claude:${account}:${id}` })}`);
@@ -161,27 +181,42 @@ export function ManageSection(props: {
   const [candidates, setCandidates] = useState<SessionSummary[] | null>(null);
   const [orphans, setOrphans] = useState<OrphanList | null>(null);
   const [units, setUnits] = useState<UnitRow[] | null>(null);
+  const [subtreeBytes, setSubtreeBytes] = useState<Record<string, number> | null>(null);
   const [accounts, setAccounts] = useState<AccountInfo[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<LoadErrors>({});
   const seq = useRef({ c: 0, o: 0, u: 0 });
-  const fail = (what: string) => (err: unknown) => setLoadError(`${what}: ${describeError(err)}`);
+  const failed = (source: keyof LoadErrors, what: string) => (err: unknown) => setErrors((prev) => ({ ...prev, [source]: `${what}: ${describeError(err)}` }));
+  const cleared = (source: keyof LoadErrors) => setErrors((prev) => (prev[source] === undefined ? prev : { ...prev, [source]: undefined }));
   const reloadCandidates = () => {
     const mine = ++seq.current.c;
     fetchAllCandidates()
-      .then((all) => mine === seq.current.c && setCandidates(all))
-      .catch(fail("Could not load sessions outside the list"));
+      .then((all) => {
+        if (mine !== seq.current.c) return;
+        setCandidates(all);
+        cleared("candidates");
+      })
+      .catch(failed("candidates", "Could not load sessions outside the list"));
   };
   const reloadOrphans = () => {
     const mine = ++seq.current.o;
     fetchOrphans()
-      .then((o) => mine === seq.current.o && setOrphans(o))
-      .catch(fail("Could not load orphans"));
+      .then((o) => {
+        if (mine !== seq.current.o) return;
+        setOrphans(o);
+        cleared("orphans");
+      })
+      .catch(failed("orphans", "Could not load orphans"));
   };
   const reloadUnits = () => {
     const mine = ++seq.current.u;
     fetchAllUnits()
-      .then((u) => mine === seq.current.u && setUnits(u.units))
-      .catch(fail("Could not load subagents and workflows"));
+      .then((u) => {
+        if (mine !== seq.current.u) return;
+        setUnits(u.units);
+        setSubtreeBytes(u.subtreeBytes);
+        cleared("units");
+      })
+      .catch(failed("units", "Could not load subagents and workflows"));
   };
   const listedKeys = useMemo(() => listed.filter((s) => !s.parentKey).map((s) => s.key).sort().join("\n"), [listed]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the server's candidates when the list's membership changes
@@ -221,12 +256,25 @@ export function ManageSection(props: {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [popover, setPopover] = useState<"filter" | "bulk" | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
+  // What the last write did, shown on the page itself: a toast would sit over the header controls.
+  const [notice, setNotice] = useState<{ title: string; detail?: string } | null>(null);
+  // The range selection's start: the row last clicked.
+  const anchor = useRef<string | null>(null);
+  // Where focus goes once a delete's dialog has closed: a row key, "" for the first row or the head.
+  // A delete that went through sets it (`focusAfter`); the item next to a single row is noted when its dialog opens (`neighbor`).
+  const focusAfter = useRef<string | null>(null);
+  const neighbor = useRef<string | null>(null);
+  // The row whose delete dialog is open: a dialog closed without deleting hands focus back to that row's menu button.
+  const opener = useRef<string | null>(null);
+  const tableBox = useRef<HTMLDivElement>(null);
+  const pagerBox = useRef<HTMLDivElement>(null);
 
   const setView = (v: ManageView) => {
     setViewState(v);
     store(VIEW_KEY, v);
     setPage(1);
     setSelected(new Set());
+    anchor.current = null;
     setParent(null);
     setPopover(null);
   };
@@ -234,7 +282,7 @@ export function ManageSection(props: {
   const filter: ManageFilter = filterOfFields(query, fields);
   const facets = facetCount(filter);
 
-  const allRows = useMemo(() => sessionLevelRows(listed, candidates ?? [], orphans?.sessions ?? []), [listed, candidates, orphans]);
+  const allRows = useMemo(() => sessionLevelRows(listed, candidates ?? [], orphans?.sessions ?? [], subtreeBytes), [listed, candidates, orphans, subtreeBytes]);
   const viewRows = allRows.filter((r) => inView(r, view));
   const unitKind = unitKindOfView(view);
   const unitRows = units ?? [];
@@ -296,19 +344,31 @@ export function ManageSection(props: {
     return m;
   }, [unitRows]);
 
-  // ---- Selection: deletable rows shown on this page; what the search, a facet or the page hides
-  // leaves the selection, so "선택 삭제" never counts a row the table does not show ----
-  const shownRows = unitKind ? [] : rowsPage.rows;
+  // ---- Selection: the deletable rows and units the view, search and filter match, on any page; what
+  // they stop matching leaves the selection, so a delete never counts an item the table does not list ----
+  const shownRows = unitKind ? [] : matchedRows;
   const selectedRows = visibleSelection(shownRows, selected);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops selected rows the table stops showing (search, facet, page, a delete elsewhere)
-  const knownKeys = useMemo(() => new Set(allRows.map((r) => r.key)), [allRows]);
+  const selectedUnits = unitKind ? matchedUnits.filter((u) => unitDeletable(u) && selected.has(unitKey(u))) : [];
+  const selectableKeys = unitKind ? matchedUnits.filter(unitDeletable).map(unitKey) : matchedRows.filter(rowDeletable).map((r) => r.key);
+  const selectedCount = unitKind ? selectedUnits.length : selectedRows.length;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops selected items the table stops listing (search, facet, view, a delete elsewhere)
+  const knownKeys = useMemo(() => new Set([...allRows.map((r) => r.key), ...unitRows.map(unitKey)]), [allRows, unitRows]);
   useEffect(() => {
-    const kept = pruneSelection(selected, shownRows, knownKeys);
+    const kept = unitKind
+      ? (() => {
+          const live = new Set(selectableKeys);
+          const next = new Set([...selected].filter((k) => live.has(k) || !knownKeys.has(k)));
+          return next.size === selected.size ? null : next;
+        })()
+      : pruneSelection(selected, shownRows, knownKeys);
     if (kept) setSelected(kept);
   });
-  const pageSelectable = unitKind ? [] : rowsPage.rows.filter(rowDeletable);
-  const pageAllSelected = pageSelectable.length > 0 && pageSelectable.every((r) => selected.has(r.key));
-  const toggle = (keys: string[], on: boolean) =>
+  const pageKeys = unitKind
+    ? unitsPage.rows.filter(unitDeletable).map(unitKey)
+    : rowsPage.rows.filter(rowDeletable).map((r) => r.key);
+  const pageAllSelected = pageKeys.length > 0 && pageKeys.every((k) => selected.has(k));
+  const toggle = (keys: string[], on: boolean) => {
+    if (on) setNotice(null);
     setSelected((prev) => {
       const next = new Set(prev);
       for (const k of keys) {
@@ -317,7 +377,19 @@ export function ManageSection(props: {
       }
       return next;
     });
-  const filteredDeletable = !unitKind && filterActive(filter) ? matchedRows.filter(rowDeletable) : [];
+  };
+  /** A box clicked; with Shift, every selectable item between it and the last click joins or leaves with it. */
+  const pick = (key: string, on: boolean, shift: boolean) => {
+    const from = anchor.current === null ? -1 : selectableKeys.indexOf(anchor.current);
+    const to = selectableKeys.indexOf(key);
+    if (shift && from >= 0 && to >= 0) toggle(selectableKeys.slice(Math.min(from, to), Math.max(from, to) + 1), on);
+    else toggle([key], on);
+    anchor.current = key;
+  };
+  const clearSelection = () => {
+    setSelected(new Set());
+    anchor.current = null;
+  };
   const unlockedAll = allRows.filter(rowDeletable);
 
   // ---- Dialogs ----
@@ -326,6 +398,20 @@ export function ManageSection(props: {
   const [rehoming, setRehoming] = useState<{ seq: number; session: SessionSummary } | null>(null);
   const [deleting, setDeleting] = useState<{ seq: number; open: boolean; session: SessionSummary } | null>(null);
   const [unitDelete, setUnitDelete] = useState<{ seq: number; open: boolean; unit: UnitRow } | null>(null);
+  const [unitBulk, setUnitBulk] = useState<{ seq: number; open: boolean; job: BulkJob<UnitRow, DeleteUnitResult> } | null>(null);
+  /** Where each session's delete goes, asked of the server (orphans always go for good). */
+  const planDeletes = async (items: readonly ManageRow[]): Promise<BulkPlan[]> => {
+    const sessions = items.filter((r) => r.kind === "session");
+    const read = sessions.length
+      ? (await previewDelete(sessions.map((r) => ({ provider: rowProvider(r), account: rowAccount(r), id: rowId(r) })))).items
+      : [];
+    const byId = new Map(read.map((i) => [`${i.provider}:${i.account}:${i.id}`, i]));
+    return items.map((r): BulkPlan => {
+      if (r.kind === "orphan") return { tag: "permanent", bytes: r.orphan.sizeBytes, note: "Leftover files, always deleted for good" };
+      const i = byId.get(`${rowProvider(r)}:${rowAccount(r)}:${rowId(r)}`);
+      return i ? { tag: i.outcome === "trash" ? "trash" : i.outcome === "purge" ? "permanent" : null, bytes: i.sizeBytes, note: i.problem } : { tag: null, bytes: null };
+    });
+  };
   const startBulk = (title: string, notes: string[], items: ManageRow[]) => {
     setPopover(null);
     setBulk((prev) => ({
@@ -337,31 +423,64 @@ export function ManageSection(props: {
         confirmLabel: "Delete",
         items,
         label: (r) => rowName(r) ?? `${rowId(r).slice(0, 8)} (no transcript)`,
-        sublabel: (r) => [shortAccount(rowAccount(r)), formatSize(rowSize(r)), tildePath(rowPath(r))].join(", "),
+        sublabel: (r) => [shortAccount(rowAccount(r)), tildePath(rowPath(r))].join(", "),
+        plan: planDeletes,
         run: deleteRow,
         detail: (d) =>
           d.kind === "orphan"
             ? `Orphan permanently deleted, ${formatSize(d.freedBytes)}`
             : `${d.outcome === "trashed" ? "Moved to Trash" : "Permanently deleted"}, ${formatSize(d.sizeBytes)}${d.threads > 1 ? `, ${plural(d.threads, "thread")}` : ""}`,
+        tag: (d) => (d.kind === "session" && d.outcome === "trashed" ? "trash" : "permanent"),
+        openTrash: () => setTrashOpen(true),
         onFinished: (results) => {
           toggle(results.filter((x) => x.ok).map((x) => x.item.key), false);
+          focusAfter.current = neighbor.current ?? "";
+          neighbor.current = null;
           refreshTrash();
           reloadAll();
         },
       },
     }));
   };
-  const deleteSelected = () => startBulk(`Delete ${plural(selectedRows.length, bulkNoun(selectedRows))}?`, [], selectedRows);
-  const deleteFiltered = () => {
+  /** The rows the selection holds as one delete, with what the selection left out when it is the whole match. */
+  const deleteSelected = () => {
+    neighbor.current = null;
+    const everything = selectedRows.length === selectableKeys.length;
     const locked = matchedRows.filter(rowLocked).length;
     const busy = matchedRows.filter((r) => rowActive(r) && !rowLocked(r)).length;
     startBulk(
-      `Delete ${plural(filteredDeletable.length, `filtered ${bulkNoun(filteredDeletable)}`)}?`,
-      [busy ? `${plural(busy, "running session")} skipped` : "", locked ? `${plural(locked, "locked session")} skipped` : ""].filter(Boolean),
-      filteredDeletable,
+      `Delete ${plural(selectedRows.length, bulkNoun(selectedRows))}?`,
+      everything ? [locked ? `${plural(locked, "locked session")} not included` : "", busy ? `${plural(busy, "running session")} not included` : ""].filter(Boolean) : [],
+      selectedRows,
     );
   };
+  const deleteSelectedUnits = () => {
+    neighbor.current = null;
+    setUnitBulk((prev) => ({
+      seq: (prev?.seq ?? 0) + 1,
+      open: true,
+      job: {
+        title: `Delete ${plural(selectedUnits.length, unitKind ?? "unit")}?`,
+        description: "Permanently deleted without going through Trash",
+        confirmLabel: "Delete permanently",
+        items: selectedUnits,
+        label: (u) => (parent ? (labelsNow?.get(u.unitId)?.title ?? u.unitId) : `${parentName(u.account, u.id, u.name)}, ${u.unitId}`),
+        sublabel: (u) => `${shortAccount(u.account)}, ${plural(u.files, "file")}`,
+        plan: async (items) => items.map((u): BulkPlan => ({ tag: "permanent", bytes: u.sizeBytes })),
+        run: (u) => deleteUnit({ provider: "claude", account: u.account, id: u.id, kind: u.kind, unitId: u.unitId }),
+        detail: (d) => `Permanently deleted, ${formatSize(d.freedBytes)}`,
+        tag: () => "permanent",
+        onFinished: (results) => {
+          toggle(results.filter((x) => x.ok).map((x) => unitKey(x.item)), false);
+          focusAfter.current = neighbor.current ?? "";
+          neighbor.current = null;
+          reloadUnits();
+        },
+      },
+    }));
+  };
   const deleteAllUnlocked = () => {
+    neighbor.current = null;
     const locked = allRows.filter(rowLocked).length;
     const busy = allRows.filter((r) => rowActive(r) && !rowLocked(r)).length;
     startBulk(
@@ -370,10 +489,35 @@ export function ManageSection(props: {
       unlockedAll,
     );
   };
+  /**
+   * Focus once a delete's dialog has closed: after a delete, the item that took the row's place (its
+   * trigger is gone, so the dialog could return focus nowhere); after a cancel or Escape, the menu
+   * button of the row that opened it.
+   */
+  const restoreFocus = () => {
+    const target = focusAfter.current;
+    const from = opener.current;
+    focusAfter.current = null;
+    opener.current = null;
+    if (target === null && from === null) return;
+    requestAnimationFrame(() => {
+      const box = tableBox.current;
+      if (!box) return;
+      const rowOf = (key: string) =>
+        Array.from(box.querySelectorAll<HTMLElement>("tr[data-manage-row], tr[data-manage-unit]")).find((r) => (r.dataset.manageRow ?? r.dataset.manageUnit) === key);
+      if (target === null) {
+        rowOf(from!)?.querySelector<HTMLElement>('button[aria-label$=" actions"]')?.focus();
+        return;
+      }
+      const first = box.querySelector<HTMLElement>("tbody tr [data-focus-target]");
+      ((target ? rowOf(target)?.querySelector<HTMLElement>("[data-focus-target]") : null) ?? first ?? box.querySelector<HTMLElement>("thead button"))?.focus();
+    });
+  };
 
   // ---- Row actions ----
-  // Lock, list and rename show their result in the row itself, so only a failure gets a toast: the
-  // app's toasts sit over this page's header controls for a few seconds.
+  // Lock, list and rename show their result in the row itself, and a delete, a move or a copy in the
+  // notice line under the toolbar, so only a failure gets a toast: the app's toasts sit over this
+  // page's header controls for a few seconds.
   const toastFail = (title: string) => (err: unknown) => toastManager.add({ type: "error", title, description: describeError(err) });
   const rowActions = (r: ManageRow) => {
     const s = r.kind === "session" ? r.session : null;
@@ -404,17 +548,17 @@ export function ManageSection(props: {
       },
       onCopyResume: () => {
         if (!s) return;
-        // The menu that asked for it has closed, so the toast is the only sign the copy happened.
+        // The menu that asked for it has closed, so the notice is the only sign the copy happened.
         resumeCommand({ provider: s.provider, account: s.account, id: s.id })
           .then((cmd) => writeTextToClipboard(cmd.command).then(() => cmd))
-          .then((cmd) => toastManager.add({ type: "success", title: "Copied resume command", description: cmd.command }))
+          .then((cmd) => setNotice({ title: "Copied resume command", detail: cmd.command }))
           .catch(toastFail("Could not copy the resume command"));
       },
       onMove: (to: string) => {
         if (!s) return;
         moveSession({ provider: s.provider, id: s.id, from: s.account, to })
           .then((m) => {
-            toastManager.add({ type: "success", title: `Moved to ${to}`, description: m.resumeCommand });
+            setNotice({ title: `Moved to ${to}`, detail: m.resumeCommand });
             props.onRekey(s.key, `${s.provider}:${to}:${s.id}`, m.ids);
             reloadAll();
           })
@@ -424,6 +568,8 @@ export function ManageSection(props: {
         if (s) setRehoming((prev) => ({ seq: (prev?.seq ?? 0) + 1, session: s }));
       },
       onDelete: () => {
+        neighbor.current = neighborKey(r.key, rowsPage.rows.map((x) => x.key));
+        opener.current = r.key;
         if (s) setDeleting((prev) => ({ seq: (prev?.seq ?? 0) + 1, open: true, session: s }));
         else startBulk("Delete orphan?", ["Permanently deleted, not moved to Trash"], [r]);
       },
@@ -436,6 +582,7 @@ export function ManageSection(props: {
         setParent(unitGroupKey(s.account, s.id));
         setPage(1);
         setSelected(new Set());
+        anchor.current = null;
       },
     };
   };
@@ -463,15 +610,24 @@ export function ManageSection(props: {
 
   const trash = useTrash();
   const trashCount = trash?.items.length ?? 0;
-  const emptyText = unitKind
-    ? units
-      ? `No ${MANAGE_VIEW_LABEL[view].toLowerCase()}`
-      : "Loading units"
-    : !rowsRead
-      ? "Loading"
-      : view === "all"
-        ? "No sessions"
-        : `No ${MANAGE_VIEW_LABEL[view].toLowerCase()}${view === "locked" ? " sessions" : ""}`;
+  // What the view needs read: a source that failed says so here, one still reading says Loading.
+  const needs: Array<keyof LoadErrors> = unitKind ? ["units"] : view === "orphans" ? ["orphans"] : view === "locked" ? ["candidates"] : ["candidates", "orphans"];
+  const readOf = { candidates, orphans, units } as const;
+  const needFailed = needs.find((k) => errors[k] !== undefined);
+  const needLoading = needs.some((k) => readOf[k] === null && errors[k] === undefined);
+  const emptyText = needFailed
+    ? "Could not read this view, see the message above"
+    : needLoading
+      ? unitKind
+        ? "Loading units"
+        : "Loading"
+      : unitKind
+        ? `No ${MANAGE_VIEW_LABEL[view].toLowerCase()}`
+        : view === "all"
+          ? "No sessions"
+          : `No ${MANAGE_VIEW_LABEL[view].toLowerCase()}${view === "locked" ? " sessions" : ""}`;
+  // Sessions outside the list are read after the list: until then the table holds the listed ones only.
+  const readingOutside = !unitKind && candidates === null && errors.candidates === undefined;
   // A search or filter that leaves nothing here says where it would find something.
   const emptyHint =
     matched === 0 && total > 0 && parent === null && filterActive(filter) ? otherViewsHint(view, viewMatchCounts(allRows, unitRows, filter)) : null;
@@ -508,7 +664,61 @@ export function ManageSection(props: {
     );
   };
   const unitLevel = unitKind !== null;
-  const columns = unitLevel ? 6 : 7;
+  const columns = 7;
+  // The id column is left out when every unit's name already is its id (no description to show).
+  const hideIdCol = unitLevel && parent !== null && labelsNow !== null && matchedUnits.length > 0 && matchedUnits.every((u) => !labelsNow.has(u.unitId));
+  const parentTotal = unitKind && parent ? kindUnits.filter((u) => unitGroupKey(u.account, u.id) === parent).length : 0;
+  const countInfo = parent
+    ? `${filterActive(filter) ? `${matched} of ` : ""}${plural(parentTotal, VIEW_NOUN_ONE[view])} in this session`
+    : `${filterActive(filter) ? `${matched} of ` : ""}${plural(total, VIEW_NOUN_ONE[view])}`;
+
+  // The view toggle scrolls on a narrow screen: its scrollbar is hidden and a fade shows which side has more.
+  const viewScroll = useRef<HTMLDivElement>(null);
+  const [fade, setFade] = useState({ left: false, right: false });
+  const measureFade = () => {
+    const el = viewScroll.current;
+    if (!el) return;
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the view toggle's overflow and keeps the chosen view in sight
+  useEffect(() => {
+    const el = viewScroll.current;
+    if (!el) return;
+    el.querySelector<HTMLElement>("[data-pressed]")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    measureFade();
+    const ro = new ResizeObserver(measureFade);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [view]);
+  const fadeMask =
+    fade.left || fade.right
+      ? `linear-gradient(to right, ${fade.left ? "transparent, #000 20px" : "#000, #000 0"}, ${fade.right ? "#000 calc(100% - 20px), transparent" : "#000 100%, #000"})`
+      : undefined;
+
+  // The applied filters as chips under the search line, each clearing its own part.
+  const chips: Array<{ label: string; clear: () => void }> = [];
+  const clearFields = (patch: Partial<FilterFields>) => {
+    setFields({ ...fields, ...patch });
+    setPage(1);
+  };
+  if (fields.minKb !== "" || fields.maxKb !== "") {
+    const kb = (v: string) => formatSize(Number(v) * 1024);
+    chips.push({
+      label: `Size ${fields.minKb !== "" && fields.maxKb !== "" ? `${kb(fields.minKb)} to ${kb(fields.maxKb)}` : fields.minKb !== "" ? `${kb(fields.minKb)} and up` : `up to ${kb(fields.maxKb)}`}`,
+      clear: () => clearFields({ minKb: "", maxKb: "" }),
+    });
+  }
+  if (fields.from !== "" || fields.to !== "") {
+    chips.push({
+      label: fields.from !== "" && fields.to !== "" ? `${fields.from} to ${fields.to}` : fields.from !== "" ? `Since ${fields.from}` : `Until ${fields.to}`,
+      clear: () => clearFields({ from: "", to: "" }),
+    });
+  }
+  if (fields.provider !== "all") chips.push({ label: fields.provider === "claude" ? "Claude" : "Codex", clear: () => clearFields({ provider: "all", account: "" }) });
+  if (fields.account !== "") chips.push({ label: `Account ${shortAccount(fields.account)}`, clear: () => clearFields({ account: "" }) });
+  if (fields.list !== "all") chips.push({ label: fields.list === "in" ? "In list" : "Not in list", clear: () => clearFields({ list: "all" }) });
 
   return (
     <>
@@ -516,7 +726,12 @@ export function ManageSection(props: {
         title="Sessions"
         headerActionClassName="min-w-0 max-w-full shrink"
         headerAction={
-          <div className="max-w-full overflow-x-auto">
+          <div
+            ref={viewScroll}
+            onScroll={measureFade}
+            className="max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            style={fadeMask ? { maskImage: fadeMask, WebkitMaskImage: fadeMask } : undefined}
+          >
             <ToggleGroup
               aria-label="Session view"
               value={[view]}
@@ -526,7 +741,11 @@ export function ManageSection(props: {
               }}
             >
               {MANAGE_VIEWS.map((v) => (
-                <ToggleGroupItem key={v} value={v}>
+                <ToggleGroupItem
+                  key={v}
+                  value={v}
+                  title={v === "all" ? "Sessions and orphans. Subagents and workflows have their own views" : undefined}
+                >
                   {MANAGE_VIEW_LABEL[v]} <Count n={counts[v]} />
                 </ToggleGroupItem>
               ))}
@@ -537,7 +756,7 @@ export function ManageSection(props: {
         {/* Search line: the filter, the ⋮ menu and the trash sit at its end */}
         <div className="flex items-center gap-1.5 px-3 py-3 sm:px-4">
           <div className="relative flex min-w-0 flex-1 items-center">
-            <SearchIcon aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+            <SearchIcon aria-hidden className="pointer-events-none absolute left-2.5 z-10 size-3.5 text-muted-foreground" />
             <Input
               nativeInput
               type="search"
@@ -547,13 +766,14 @@ export function ManageSection(props: {
                 setQuery(e.currentTarget.value);
                 setPage(1);
               }}
-              placeholder="Name, first prompt, path, ID, account"
-              aria-label="Search session management"
+              placeholder="Search"
+              title="Searches name, first prompt, path, ID and account"
+              aria-label="Search session management: name, first prompt, path, ID, account"
               autoComplete="off"
               className="[&_input]:ps-8 [&_input]:pe-8"
             />
             {query ? (
-              <Button size="icon-micro" variant="ghost-muted" className="absolute right-1.5" aria-label="Clear search" onClick={() => setQuery("")}>
+              <Button size="icon-micro" variant="ghost-muted" className="absolute right-1.5 z-10" aria-label="Clear search" onClick={() => setQuery("")}>
                 <XIcon className="size-3" />
               </Button>
             ) : null}
@@ -610,48 +830,53 @@ export function ManageSection(props: {
               }
             >
               <Trash2Icon />
-              {trashCount ? <CornerCount n={trashCount} /> : null}
+              {trashCount ? <CornerCount n={trashCount} variant="secondary" /> : null}
             </TooltipTrigger>
             <TooltipPopup side="top">Trash</TooltipPopup>
           </Tooltip>
         </div>
 
-        {/* Filter result and selection deletes */}
-        {filteredDeletable.length || selectedRows.length ? (
-          <div className="flex flex-wrap items-center justify-end gap-2 px-3 py-2 sm:px-4">
-            {selectedRows.length ? (
-              <Button size="xs" variant="ghost-muted" onClick={() => setSelected(new Set())}>
-                Clear selection
-              </Button>
-            ) : null}
-            {filteredDeletable.length ? (
-              <Button size="xs" variant="destructive-outline" onClick={deleteFiltered}>
-                <Trash2Icon />
-                Delete filter results ({filteredDeletable.length})
-              </Button>
-            ) : null}
-            {selectedRows.length ? (
-              <Button size="xs" variant="destructive-outline" onClick={deleteSelected}>
-                <Trash2Icon />
-                Delete selected ({selectedRows.length})
-              </Button>
-            ) : null}
+        {chips.length ? (
+          <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 sm:px-4" aria-label="Applied filters" role="group">
+            {chips.map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                aria-label={`Remove filter ${c.label}`}
+                onClick={c.clear}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {c.label}
+                <XIcon aria-hidden className="size-3 text-muted-foreground" />
+              </button>
+            ))}
           </div>
         ) : null}
 
-        {loadError ? (
-          <div role="alert" className="flex items-center gap-3 px-3 py-2 text-sm text-destructive-foreground sm:px-4">
-            <span className="min-w-0 flex-1 wrap-anywhere">{loadError}</span>
+        {Object.values(errors).some(Boolean) ? (
+          <div role="alert" className="flex items-start gap-3 px-3 py-2 text-sm text-destructive-foreground sm:px-4">
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
+              {Object.values(errors).filter(Boolean).map((e) => (
+                <span key={e}>{e}</span>
+              ))}
+            </span>
             <Button
               size="xs"
               variant="outline"
               onClick={() => {
-                setLoadError(null);
+                setErrors({});
                 reloadAll();
               }}
             >
               Reload
             </Button>
+          </div>
+        ) : null}
+
+        {readingOutside ? (
+          <div role="status" className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground sm:px-4">
+            <Spinner size="xs" />
+            Reading sessions outside your list
           </div>
         ) : null}
 
@@ -678,41 +903,93 @@ export function ManageSection(props: {
         ) : null}
 
         {/* A size container: the columns fold by the table's own width (ManageRows.tsx). */}
-        <div className="@container/manage">
-          <Table containerClassName="overflow-x-clip" className="table-fixed border-collapse">
+        <div ref={tableBox} className="@container/manage relative">
+          {/* The last write's notice sits over the head row like the selection bar: no push, and it stays with the head when the page scrolls. */}
+          {selectedCount === 0 && notice ? (
+            <div className="sticky top-0 z-[2] h-0">
+              <div
+                role="status"
+                className="absolute inset-x-0 top-0 flex min-h-[2.1rem] items-center gap-2 border-b border-border/60 bg-card px-3 py-1 text-xs sm:px-4 @max-[28rem]/manage:h-14"
+              >
+                <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
+                <span className="min-w-0 flex-1 truncate" title={notice.detail ? `${notice.title}, ${notice.detail}` : notice.title}>
+                  <span className="font-medium">{notice.title}</span>
+                  {notice.detail ? <span className="text-muted-foreground">{`, ${notice.detail}`}</span> : null}
+                </span>
+                <Button size="icon-micro" variant="ghost-muted" className="shrink-0" aria-label="Dismiss" onClick={() => setNotice(null)}>
+                  <XIcon className="size-3" />
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {/* The selection bar sits over the head row the same way. */}
+          {selectedCount > 0 ? (
+            <div className="sticky top-0 z-[2] h-0">
+              <div
+                role="region"
+                aria-label="Selection"
+                className="absolute inset-x-0 top-0 flex min-h-[2.1rem] flex-wrap content-center items-center gap-x-3 gap-y-1 border-b border-border/60 bg-card px-3 py-1 text-xs sm:px-4 @max-[28rem]/manage:h-14"
+              >
+                <span className="font-medium tabular-nums" aria-live="polite">
+                  {selectedCount === selectableKeys.length && selectableKeys.length > pageKeys.length
+                    ? `All ${selectableKeys.length} matching selected`
+                    : `${selectedCount} selected`}
+                </span>
+                {selectedCount < selectableKeys.length ? (
+                  <Button size="xs" variant="outline" aria-label={`Select all ${selectableKeys.length} matching`} onClick={() => toggle(selectableKeys, true)}>
+                    Select all {selectableKeys.length}
+                    <span className="max-sm:hidden"> matching</span>
+                  </Button>
+                ) : null}
+                <Button size="xs" variant="ghost-muted" onClick={clearSelection}>
+                  Clear
+                </Button>
+                <Button size="xs" variant="destructive-outline" className="ms-auto" onClick={unitKind ? deleteSelectedUnits : deleteSelected}>
+                  <Trash2Icon />
+                  Delete {selectedCount}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-1 focus-visible:left-1 focus-visible:z-[3] focus-visible:rounded-sm focus-visible:bg-card focus-visible:px-2 focus-visible:py-1 focus-visible:text-xs focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => pagerBox.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus()}
+          >
+            Skip to pages
+          </button>
+          <Table containerClassName="overflow-x-clip" className="table-fixed border-collapse" aria-label={`${MANAGE_VIEW_LABEL[view]}, ${countInfo}`}>
             <colgroup>
-              {unitLevel ? null : <col className="w-10" />}
-              <col className="w-28 @max-[39rem]/manage:w-24" />
+              <col className="w-10" />
+              <col className="w-28 @max-[33rem]/manage:w-12 @max-[28rem]/manage:hidden" />
               <col />
-              <col className={cn(unitLevel ? "w-36" : "w-22", HIDE_ID)} />
+              <col className={cn(unitLevel ? "w-36" : "w-22", hideIdCol ? "hidden" : HIDE_ID)} />
               <col className={cn("w-20", HIDE_SIZE)} />
               <col className={cn("w-22", HIDE_TS)} />
               <col className={unitLevel ? "w-21 @max-[28rem]/manage:w-13" : "w-29 @max-[28rem]/manage:w-13"} />
             </colgroup>
             <TableHeader className="[&_tr]:border-border/60">
               <TableRow className="hover:bg-transparent">
-                {unitLevel ? null : (
-                  <TableHead scope="col" className={cn(TH, FIRST_CELL, "pr-0")}>
-                    {pageSelectable.length === 0 ? (
-                      <Tooltip>
-                        <TooltipTrigger render={<span className="inline-flex align-middle" />}>
-                          <Checkbox aria-label="Select all deletable sessions on this page, none can be deleted here" checked={false} disabled />
-                        </TooltipTrigger>
-                        <TooltipPopup side="top">{view === "locked" ? "Locked" : "Nothing on this page can be deleted"}</TooltipPopup>
-                      </Tooltip>
-                    ) : (
-                      <Checkbox
-                        aria-label="Select all deletable sessions on this page"
-                        checked={pageAllSelected}
-                        indeterminate={!pageAllSelected && pageSelectable.some((r) => selected.has(r.key))}
-                        onCheckedChange={(on) => toggle(pageSelectable.map((r) => r.key), on)}
-                      />
-                    )}
-                  </TableHead>
-                )}
-                {sortHead("account", "Account", unitLevel ? FIRST_CELL : undefined)}
-                {sortHead("name", unitLevel ? (parent ? unitKind : "Parent session") : "Name")}
-                {sortHead("id", "ID", HIDE_ID)}
+                <TableHead scope="col" className={cn(TH, FIRST_CELL, "pr-0")}>
+                  {pageKeys.length === 0 ? (
+                    <Tooltip>
+                      <TooltipTrigger render={<span className="inline-flex align-middle" />}>
+                        <Checkbox aria-label="Select all deletable items on this page, none can be deleted here" checked={false} disabled />
+                      </TooltipTrigger>
+                      <TooltipPopup side="top">{view === "locked" ? "Locked sessions cannot be deleted" : "Nothing on this page can be deleted"}</TooltipPopup>
+                    </Tooltip>
+                  ) : (
+                    <Checkbox
+                      aria-label="Select all deletable items on this page"
+                      checked={pageAllSelected}
+                      indeterminate={!pageAllSelected && pageKeys.some((k) => selected.has(k))}
+                      onCheckedChange={(on) => toggle(pageKeys, on)}
+                    />
+                  )}
+                </TableHead>
+                {sortHead("account", "Account", HIDE_ACCOUNT)}
+                {sortHead("name", unitLevel ? (parent ? (unitKind === "subagent" ? "Subagent" : "Workflow") : "Parent session") : "Name")}
+                {sortHead("id", "ID", hideIdCol ? "hidden" : HIDE_ID)}
                 {sortHead("size", "Size", cn("text-right [&>button]:justify-end", HIDE_SIZE))}
                 {sortHead("ts", "Updated", HIDE_TS)}
                 <TableHead scope="col" className={cn(TH, LAST_CELL, "text-right")}>
@@ -726,9 +1003,12 @@ export function ManageSection(props: {
                     const owner = sessionByUnitKey.get(unitGroupKey(u.account, u.id));
                     return (
                       <UnitRowView
-                        key={`${u.account}:${u.id}:${u.kind}:${u.unitId}`}
+                        key={unitKey(u)}
                         unit={u}
                         now={props.now}
+                        selected={selected.has(unitKey(u))}
+                        onSelect={(on, shift) => pick(unitKey(u), on, shift)}
+                        hideId={hideIdCol}
                         parentName={parentName(u.account, u.id, u.name)}
                         parentPath={owner?.cwd ?? null}
                         narrowed={parent !== null}
@@ -739,7 +1019,11 @@ export function ManageSection(props: {
                           setPage(1);
                         }}
                         onOpenParent={owner ? () => props.onOpenSession(owner) : null}
-                        onDelete={() => setUnitDelete((prev) => ({ seq: (prev?.seq ?? 0) + 1, open: true, unit: u }))}
+                        onDelete={() => {
+                          neighbor.current = neighborKey(unitKey(u), unitsPage.rows.map(unitKey));
+                          opener.current = unitKey(u);
+                          setUnitDelete((prev) => ({ seq: (prev?.seq ?? 0) + 1, open: true, unit: u }));
+                        }}
                       />
                     );
                   })
@@ -749,7 +1033,7 @@ export function ManageSection(props: {
                       row={r}
                       now={props.now}
                       selected={selected.has(r.key)}
-                      onSelect={(on) => toggle([r.key], on)}
+                      onSelect={(on, shift) => pick(r.key, on, shift)}
                       accounts={accounts}
                       actions={rowActions(r)}
                     />
@@ -763,12 +1047,14 @@ export function ManageSection(props: {
               ) : null}
             </TableBody>
           </Table>
-          <Pager
-            page={pageView.page}
-            pages={pageView.pages}
-            onPage={setPage}
-            info={`${filterActive(filter) || parent ? `${matched} of ${total}` : `${total}`}${pageView.pages > 1 ? `, showing ${pageView.first}-${pageView.last}` : ""}`}
-          />
+          <div ref={pagerBox}>
+            <Pager
+              page={pageView.page}
+              pages={pageView.pages}
+              onPage={setPage}
+              info={`${countInfo}${pageView.pages > 1 ? `, showing ${pageView.first}-${pageView.last}` : ""}`}
+            />
+          </div>
         </div>
       </SettingsSection>
 
@@ -779,7 +1065,22 @@ export function ManageSection(props: {
           open={bulk.open}
           job={bulk.job}
           onClose={() => setBulk((prev) => (prev ? { ...prev, open: false } : prev))}
-          onClosed={() => setBulk((prev) => (prev && !prev.open ? null : prev))}
+          onClosed={() => {
+            setBulk((prev) => (prev && !prev.open ? null : prev));
+            restoreFocus();
+          }}
+        />
+      ) : null}
+      {unitBulk ? (
+        <BulkRunDialog
+          key={unitBulk.seq}
+          open={unitBulk.open}
+          job={unitBulk.job}
+          onClose={() => setUnitBulk((prev) => (prev ? { ...prev, open: false } : prev))}
+          onClosed={() => {
+            setUnitBulk((prev) => (prev && !prev.open ? null : prev));
+            restoreFocus();
+          }}
         />
       ) : null}
       {rehoming ? (
@@ -801,9 +1102,19 @@ export function ManageSection(props: {
           open={deleting.open}
           session={deleting.session}
           onClose={() => setDeleting((prev) => (prev ? { ...prev, open: false } : prev))}
-          onClosed={() => setDeleting((prev) => (prev && !prev.open ? null : prev))}
-          onDeleted={() => {
+          onClosed={() => {
+            setDeleting((prev) => (prev && !prev.open ? null : prev));
+            restoreFocus();
+          }}
+          onDeleted={(r) => {
+            const name = displayName(deleting.session);
+            setNotice({
+              title: r.outcome === "trashed" ? "Moved to Trash" : "Permanently deleted",
+              detail: `${name}, ${formatSize(r.sizeBytes)}${r.ids.length > 1 ? `, ${plural(r.ids.length, "thread")}` : ""}`,
+            });
             toggle([deleting.session.key], false);
+            focusAfter.current = neighbor.current ?? "";
+            neighbor.current = null;
             reloadAll();
           }}
         />
@@ -813,9 +1124,17 @@ export function ManageSection(props: {
           key={unitDelete.seq}
           open={unitDelete.open}
           unit={unitDelete.unit}
+          name={parent ? (labelsNow?.get(unitDelete.unit.unitId)?.title ?? null) : null}
           onClose={() => setUnitDelete((prev) => (prev ? { ...prev, open: false } : prev))}
-          onClosed={() => setUnitDelete((prev) => (prev && !prev.open ? null : prev))}
-          onDeleted={() => reloadUnits()}
+          onClosed={() => {
+            setUnitDelete((prev) => (prev && !prev.open ? null : prev));
+            restoreFocus();
+          }}
+          onDeleted={() => {
+            focusAfter.current = neighbor.current ?? "";
+            neighbor.current = null;
+            reloadUnits();
+          }}
         />
       ) : null}
     </>
@@ -823,16 +1142,16 @@ export function ManageSection(props: {
 }
 
 /** T3's settings table head (DiagnosticsSettings) without its uppercase, which Korean does not take. */
-const TH = "sticky top-0 z-[1] h-auto border-b border-border/60 bg-card px-3 py-2 text-left text-xs font-medium text-muted-foreground";
+const TH = "sticky top-0 z-[1] h-auto border-b border-border/60 bg-card px-3 py-2 text-left text-xs font-medium text-muted-foreground @max-[28rem]/manage:h-14";
 
 function Count({ n }: { n: number | null }) {
   return <span className="text-xs text-muted-foreground tabular-nums">{n ?? "-"}</span>;
 }
 
-/** A count over a toolbar button's corner (Badge sm, 10px). */
-function CornerCount({ n }: { n: number }) {
+/** A count over a toolbar button's corner (Badge sm, 10px); the filter's is the accent, the trash's the quiet one. */
+function CornerCount({ n, variant }: { n: number; variant?: "secondary" }) {
   return (
-    <Badge size="sm" className="pointer-events-none absolute -top-1.5 -right-1.5 tabular-nums">
+    <Badge size="sm" variant={variant} className="pointer-events-none absolute -top-1.5 -right-1.5 tabular-nums">
       {n}
     </Badge>
   );

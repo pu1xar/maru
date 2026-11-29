@@ -9,19 +9,20 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { CheckIcon, RotateCcwIcon, Trash2Icon, XIcon, type LucideIcon } from "lucide-react-native";
-import type { SessionSummary, TrashItem, TrashList, UnitRow } from "@maru/shared";
-import { dayStart, deleteBytesOf, deleteOutcome, needsSubtreeBytes, runSequential, type BulkResult, type FilterFields } from "../../../../../web/src/components/settings/manageModel.ts";
+import type { DeletePreviewItem, SessionSummary, TrashItem, TrashList, UnitRow } from "@maru/shared";
+import { dayStart, runSequential, type BulkResult, type FilterFields } from "../../../../../web/src/components/settings/manageModel.ts";
 import { formatSize } from "../../../../../web/src/components/settings/parts.logic.ts";
 import { displayName, shortPath } from "../../../../../web/src/model.ts";
 import {
   SORT_OPTIONS,
   bulkProgress,
-  deleteDescription,
+  trashDone,
   trashEntries,
   trashMeta,
   trashSummary,
 } from "../../../lib/manage.logic.ts";
-import { fetchSessionUnits, purgeTrash, restoreTrash } from "../../../lib/manageApi.ts";
+import { previewDelete, purgeTrash, restoreTrash } from "../../../lib/manageApi.ts";
+import { deleteButtonLabel, deletePreviewText } from "../../../lib/sessionMenu.logic.ts";
 import type { Pairing } from "../../../lib/api.ts";
 import { usePalette } from "../../../theme.ts";
 import { FolderPathInput } from "../../FolderPathInput.tsx";
@@ -31,7 +32,7 @@ import { Btn } from "../../ui/Btn.tsx";
 import { Field, Segmented, SelectField, TextField } from "../../ui/Fields.tsx";
 import { Sheet } from "../../ui/Sheet.tsx";
 import { Text } from "../../ui/Text.tsx";
-import { ui } from "../../ui/metrics.ts";
+import { iconLineInset, ui } from "../../ui/metrics.ts";
 import { useChrome } from "../../ui/useChrome.ts";
 
 /** The text of a failed call: the server's `{ error }` reason or the connection failure (lib/api.ts call). */
@@ -184,29 +185,29 @@ export function RehomeSheet(props: {
 
 // ---- Delete ----
 
-/** The size the server's delete weighs against the trash threshold, read when the sheet opens (web useDeleteBytes). */
-function useDeleteBytes(pairing: Pairing, s: SessionSummary): number | null {
-  const [subtree, setSubtree] = useState<{ key: string; bytes: number } | null>(null);
-  const needs = needsSubtreeBytes(s);
+/**
+ * Where the server's delete would send `s` and the size that decides it, asked of the server when the
+ * sheet opens (web useDeletePreview, POST /api/session-delete/preview): null while reading.
+ */
+function useDeletePreview(pairing: Pairing, s: SessionSummary): { item: DeletePreviewItem | null; failed: string | null } {
+  const [read, setRead] = useState<{ key: string; item: DeletePreviewItem | null; failed: string | null } | null>(null);
   useEffect(() => {
-    if (!needs) return;
     let live = true;
-    fetchSessionUnits(pairing, s.account, s.id)
-      .then((u) => live && setSubtree({ key: s.key, bytes: u.totalBytes }))
-      .catch(() => {
-        // Unknown: the sheet states the rule instead.
-      });
+    previewDelete(pairing, [{ provider: s.provider, account: s.account, id: s.id }]).then(
+      (r) => live && setRead({ key: s.key, item: r.items[0] ?? null, failed: null }),
+      (err: unknown) => live && setRead({ key: s.key, item: null, failed: failureText(err) }),
+    );
     return () => {
       live = false;
     };
-  }, [needs, pairing, s.account, s.id, s.key]);
-  return deleteBytesOf(s, subtree?.key === s.key ? subtree.bytes : null);
+  }, [pairing, s.provider, s.account, s.id, s.key]);
+  return read?.key === s.key ? { item: read.item, failed: read.failed } : { item: null, failed: null };
 }
 
 /** The web's DeleteSessionDialog: says where the session goes, then deletes it. */
 export function DeleteSessionSheet(props: { open: boolean; pairing: Pairing; session: SessionSummary; onClose: () => void; onDelete: () => Promise<void> }) {
   const c = useChrome();
-  const bytes = useDeleteBytes(props.pairing, props.session);
+  const { item, failed } = useDeletePreview(props.pairing, props.session);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async () => {
@@ -226,12 +227,12 @@ export function DeleteSessionSheet(props: { open: boolean; pairing: Pairing; ses
       open={props.open}
       onClose={() => !busy && props.onClose()}
       title={`Delete "${displayName(props.session)}"?`}
-      description={deleteDescription(deleteOutcome(bytes), bytes)}
+      description={deletePreviewText(item, failed)}
       closeButton={false}
       footer={
         <>
           <Btn variant="outline" label="Cancel" fill disabled={busy} onPress={props.onClose} />
-          <Btn variant="destructive" label="Delete" fill busy={busy} onPress={() => void run()} />
+          <Btn variant="destructive" label={deleteButtonLabel(item, busy)} fill busy={busy} onPress={() => void run()} />
         </>
       }
     >
@@ -338,9 +339,9 @@ export function BulkRunSheet<T, R>(props: { open: boolean; job: BulkJob<T, R>; o
         : results.map((r, i) => (
             <View key={i} style={[styles.result, { borderBottomColor: c.groupDivider }]}>
               {r.ok ? (
-                <CheckIcon size={14} color={c.successForeground} style={{ marginTop: 3 }} accessibilityLabel="Succeeded" />
+                <CheckIcon size={14} color={c.successForeground} style={{ marginTop: iconLineInset(ui.sm, 14) }} accessibilityLabel="Succeeded" />
               ) : (
-                <XIcon size={14} color={c.errorForeground} style={{ marginTop: 3 }} accessibilityLabel="Failed" />
+                <XIcon size={14} color={c.errorForeground} style={{ marginTop: iconLineInset(ui.sm, 14) }} accessibilityLabel="Failed" />
               )}
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[ui.sm, { color: p.text }]} numberOfLines={1}>{job.label(r.item)}</Text>
@@ -374,20 +375,27 @@ export function TrashSheet(props: {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmPurge, setConfirmPurge] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // What the last restore or purge did, said inside the sheet (the table behind it is covered).
+  const [done, setDone] = useState<string | null>(null);
   const items = trashEntries(props.list);
   // The entry's confirm step goes when the sheet closes.
   const was = useRef(props.open);
   useEffect(() => {
-    if (was.current && !props.open) setConfirmPurge(null);
+    if (was.current && !props.open) {
+      setConfirmPurge(null);
+      setDone(null);
+    }
     was.current = props.open;
   }, [props.open]);
   const act = async (item: TrashItem, kind: "restore" | "purge") => {
     setBusyKey(item.key);
     setError(null);
+    setDone(null);
     try {
       if (kind === "restore") await restoreTrash(props.pairing, item.key);
       else await purgeTrash(props.pairing, item.key);
       setConfirmPurge(null);
+      setDone(trashDone(kind, item));
       props.onChanged();
     } catch (err) {
       setError(failureText(err));
@@ -411,6 +419,12 @@ export function TrashSheet(props: {
       }
     >
       {error ? <Text accessibilityRole="alert" style={[ui.sm, { color: c.errorForeground }]}>{error}</Text> : null}
+      {done ? (
+        <View style={styles.done} accessibilityLiveRegion="polite">
+          <CheckIcon size={14} color={c.successForeground} style={{ marginTop: iconLineInset(ui.sm, 14) }} />
+          <Text style={[ui.sm, { color: c.successForeground, flex: 1 }]}>{done}</Text>
+        </View>
+      ) : null}
       {props.list && items.length === 0 ? <Text style={[ui.sm, { color: p.muted }]}>Empty</Text> : null}
       {items.map((item) => (
         <View key={item.key} style={[styles.trash, { borderBottomColor: c.groupDivider }]}>
@@ -519,10 +533,11 @@ export function FilterSheet(props: {
 }
 
 const styles = StyleSheet.create({
-  // A menu item: a 44 row, the icon, the label, the detail.
-  entry: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, borderRadius: 6, overflow: "hidden" },
+  // A menu item: a 48 row, the icon, the label, the detail.
+  entry: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, borderRadius: 6, overflow: "hidden" },
   item: { paddingVertical: 8, borderBottomWidth: 1 },
   result: { flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "transparent" },
+  done: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   trash: { paddingVertical: 10, gap: 2, borderBottomWidth: 1 },
   trashHead: { flexDirection: "row", alignItems: "center", gap: 6 },
   trashActions: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 6, flexWrap: "wrap" },

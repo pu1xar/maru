@@ -51,3 +51,11 @@ export function writeHideDone(on: boolean): void {
     // Storage blocked: the choice lasts for this page.
   }
 }
+
+/** How many rows the 작업 tab draws at first, and how many more each time the list is scrolled to its end (user request 2026-11-27). */
+export const AGENTS_PAGE = 30;
+
+/** The next number of rows to draw once the end of the drawn ones comes into view. */
+export function nextAgentsLimit(limit: number, total: number): number {
+  return Math.min(total, limit + AGENTS_PAGE);
+}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { highlightSyntax, highlightSyntaxCached } from "./syntaxHighlight.ts";
+import { highlightSyntax } from "./syntaxHighlight.ts";
 import { resolveSyntaxLanguage, syntaxLanguageForPath } from "./syntaxLanguages.ts";
 import { splitSyntaxLines, type SyntaxRole, type SyntaxToken } from "./syntaxTokens.ts";
 
@@ -91,11 +91,6 @@ test("unfinished code still joins back to the whole text", () => {
       if (tokens !== null) assert.equal(joined(tokens), code);
     }
   }
-});
-
-test("the cache returns the same tokens for the same code", () => {
-  const first = highlightSyntaxCached("let x = 1", "javascript");
-  assert.equal(highlightSyntaxCached("let x = 1", "javascript"), first);
 });
 
 test("tokens split into lines keep their roles", () => {

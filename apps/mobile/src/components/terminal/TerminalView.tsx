@@ -8,6 +8,7 @@ import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import type { OrchestrationV2TurnItem, PendingQuestionView, PendingSend, SessionSummary, ThreadSnapshot } from "@maru/shared";
 import type { PermissionMode } from "../../../../web/src/components/terminal/terminalModel.ts";
+import type { PickerChange } from "../../../../web/src/lib/sessionPicker.logic.ts";
 import { useAppearance } from "../../appearance.tsx";
 import type { Pairing } from "../../lib/api.ts";
 import { messageTarget, openMessageMenu, useMessageActionsKey } from "../../lib/messageActions.ts";
@@ -15,8 +16,10 @@ import { addToast } from "../../lib/toast.ts";
 import { useTerminalBlocks } from "../../lib/useTerminalBlocks.ts";
 import { TermRoot } from "./TermRoot.tsx";
 import { TerminalComposer } from "./TerminalComposer.tsx";
+import { ConversationBoundary } from "../ConversationBoundary.tsx";
 import { TerminalTasks } from "./TerminalTasks.tsx";
 import { TerminalTimeline } from "./TerminalTimeline.tsx";
+import { TermCwdCtx } from "./TerminalMarkdown.tsx";
 import { T, useTerm } from "./term.tsx";
 
 export interface TerminalViewProps {
@@ -45,9 +48,15 @@ export interface TerminalViewProps {
   pending: readonly PendingQuestionView[];
   failedReqId: string | null;
   onAnswer: (requestId: string, answers: Record<string, string>) => string | null;
-  onSend: (text: string, attachmentIds: string[]) => void;
+  /** `now` asks the server to run the message at once (thread.send now, the Send now way). */
+  onSend: (text: string, attachmentIds: string[], now?: boolean) => void;
   onStop: () => void;
   onSetMode: (mode: PermissionMode) => boolean;
+  /** The composer's picker (`/model` and its kin): `thread.configure`, the notice and error areas, and a send in flight. */
+  onConfigure: (change: PickerChange) => boolean;
+  onNotice: (notice: string | null) => void;
+  onError: (message: string | null) => void;
+  sending?: boolean;
 }
 
 export function TerminalView(props: TerminalViewProps) {
@@ -81,8 +90,10 @@ function Body(props: TerminalViewProps & { onLayout: (e: LayoutChangeEvent) => v
   );
 
   return (
+    <TermCwdCtx value={props.cwd ?? undefined}>
     <View style={[styles.root, { backgroundColor: tokens.bg }]} onLayout={props.onLayout} testID="terminal-view">
       <View style={styles.scroll}>
+        <ConversationBoundary threadId={props.snapshot.threadId} scale="ui">
         <TerminalTimeline
           snapshot={props.snapshot}
           view={view}
@@ -97,6 +108,7 @@ function Body(props: TerminalViewProps & { onLayout: (e: LayoutChangeEvent) => v
           onRecall={props.onRecall}
           onUserMenu={onUserMenu}
         />
+        </ConversationBoundary>
       </View>
       {verbose ? (
         <View style={[styles.verbose, { borderTopColor: tokens.rule, paddingHorizontal: 3 * cellW }]}>
@@ -122,6 +134,10 @@ function Body(props: TerminalViewProps & { onLayout: (e: LayoutChangeEvent) => v
         onSend={props.onSend}
         onStop={props.onStop}
         onSetMode={props.onSetMode}
+        onConfigure={props.onConfigure}
+        onNotice={props.onNotice}
+        onError={props.onError}
+        sending={props.sending === true}
         below={
           // The panel lists the session's own agents: in the main conversation, not inside an agent's.
           props.session && props.composerSnapshot ? (
@@ -130,6 +146,7 @@ function Body(props: TerminalViewProps & { onLayout: (e: LayoutChangeEvent) => v
         }
       />
     </View>
+    </TermCwdCtx>
   );
 }
 

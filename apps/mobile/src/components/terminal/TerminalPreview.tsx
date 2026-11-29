@@ -81,13 +81,13 @@ function Lines() {
       </View>
       <T c="dim">{"  ⎿  Added 1 line, removed 1 line"}</T>
       <View style={{ backgroundColor: tokens.delBg }}>
-        <T c="code">
+        <T>
           <R style={{ color: tokens.delFg }}>{"  - "}</R>
           {'  "timeout": 30,'}
         </T>
       </View>
       <View style={{ backgroundColor: tokens.addBg }}>
-        <T c="code">
+        <T>
           <R style={{ color: tokens.addFg }}>{"  + "}</R>
           {'  "timeout": 60,'}
         </T>

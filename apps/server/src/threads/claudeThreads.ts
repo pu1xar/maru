@@ -112,7 +112,7 @@ export class ClaudeThreads implements ThreadProvider {
    * windowed subscriber (`rows`) waits until the thread has read lines enough for its window.
    */
   async subscribe(threadId: string, listener: ThreadListener, opts: ThreadSubscribeOptions = {}): Promise<() => void> {
-    const { pageSize = DEFAULT_PAGE, rows, have } = opts;
+    const { pageSize = DEFAULT_PAGE, rows, have, deltas } = opts;
     for (;;) {
       const t = await this.get(threadId, pageSize);
       const off = () => {
@@ -132,7 +132,7 @@ export class ClaudeThreads implements ThreadProvider {
           const resume = have && rows !== undefined ? resumeRows(t.projector.snapshot().visibleTurnItems, have) : null;
           if (await this.ensureRows(t, Math.max(rows, resume ?? 0))) t.listeners.publish(() => this.snapshotOf(t), t.hasMoreBefore);
           if (this.open.get(threadId) !== t) return;
-          t.listeners.add(listener, this.snapshotOf(t), t.hasMoreBefore, rows, resume === null ? undefined : have);
+          t.listeners.add(listener, this.snapshotOf(t), t.hasMoreBefore, rows, resume === null ? undefined : have, deltas);
           added = true;
         });
       } catch (err) {

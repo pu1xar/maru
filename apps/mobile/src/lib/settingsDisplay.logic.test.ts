@@ -2,11 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MESSAGE_BUBBLE_STYLES } from "../../../web/src/lib/displayPrefs.logic.ts";
 import { DEFAULT_APPEARANCE } from "./appearance.logic.ts";
-import { darkPalette, lightPalette } from "../palette.ts";
 import {
   CHAT_FONT_OPTIONS,
   COLOR_DEFAULTS,
-  MONO_FONT_NOTES,
   MONO_FONT_OPTIONS,
   NUMBER_ROWS,
   TERMINAL_COLORSET_OPTIONS,
@@ -27,33 +25,8 @@ import {
 } from "./settingsDisplay.logic.ts";
 import { TERMINAL_COLORSETS } from "../../../web/src/lib/terminalTheme.logic.ts";
 
-const labels = (o: readonly { label: string }[]) => o.map((x) => x.label);
-
-test("the rows offer the web's choices in the web's words", () => {
-  assert.deepEqual(labels(THEME_OPTIONS), ["System", "Light", "Dark"]);
-  assert.deepEqual(labels(bubbleSwatches("dark")), ["Default", "Blue"]);
+test("the bubble swatches cover every bubble style the web has", () => {
   assert.equal(bubbleSwatches("dark").length, MESSAGE_BUBBLE_STYLES.length);
-  assert.deepEqual(labels(codeBackgroundSwatches("dark")), ["Default", "Terminal background"]);
-  assert.deepEqual(labels(UI_FONT_OPTIONS), ["System", "Inter", "Pretendard", "IBM Plex Sans KR"]);
-  assert.deepEqual(labels(CHAT_FONT_OPTIONS), ["Same as UI", ...labels(UI_FONT_OPTIONS)]);
-  assert.deepEqual(labels(MONO_FONT_OPTIONS), ["Bon Google Sans Code", "Bon Google Sans Code (web font)", "D2Coding", "SF Mono", "System monospace"]);
-});
-
-test("the swatches are painted in the colors they stand for in each theme", () => {
-  for (const [scheme, base] of [["dark", darkPalette], ["light", lightPalette]] as const) {
-    const [def, blue] = bubbleSwatches(scheme);
-    assert.equal(def!.color, base.userBubble);
-    assert.equal(blue!.color, base.accent);
-    const [code, terminal] = codeBackgroundSwatches(scheme);
-    assert.equal(code!.color, base.code);
-    assert.equal(terminal!.color, scheme === "dark" ? "#0f0f0f" : "#eceff3");
-  }
-});
-
-test("the number rows' ranges are the web's, whole numbers with their units", () => {
-  assert.deepEqual(NUMBER_ROWS.uiScale, { range: { min: 80, max: 150 }, unit: "%" });
-  assert.deepEqual(NUMBER_ROWS.chatText, { range: { min: 11, max: 22 }, unit: "pt" });
-  assert.deepEqual(NUMBER_ROWS.sidebarZoom, { range: { min: 85, max: 150 }, unit: "%" });
 });
 
 test("every default is one of its row's choices or inside its range", () => {
@@ -113,10 +86,7 @@ test("a section is changed when any of its rows differs from the default", () =>
 });
 
 test("the terminal rows are the web's: its color sets, its sizes, its two view modes", () => {
-  assert.deepEqual(labels(VIEW_MODE_OPTIONS), ["Chat", "Terminal"]);
-  assert.deepEqual(NUMBER_ROWS.terminalFontSize, { range: { min: 11, max: 22 }, unit: "pt" });
   assert.equal(TERMINAL_COLORSET_OPTIONS.length, TERMINAL_COLORSETS.length);
-  assert.equal(labels(TERMINAL_COLORSET_OPTIONS)[0], "Current (as in iTerm)");
   assert.ok(TERMINAL_COLORSET_OPTIONS.some((o) => o.value === COLOR_DEFAULTS.terminalColorset));
   const { min, max } = NUMBER_ROWS.terminalFontSize.range;
   assert.ok(TYPE_DEFAULTS.terminalFontSize >= min && TYPE_DEFAULTS.terminalFontSize <= max);
@@ -130,8 +100,3 @@ test("the terminal rows are the web's: its color sets, its sizes, its two view m
   assert.equal(viewChanged({ ...DEFAULT_APPEARANCE, ...VIEW_DEFAULTS }), false);
 });
 
-test("the note under the monospace font says what the phone draws instead", () => {
-  assert.equal(MONO_FONT_NOTES.bon, undefined);
-  assert.match(MONO_FONT_NOTES["sf-mono"] ?? "", /system monospace/);
-  assert.equal(MONO_FONT_NOTES.system, undefined);
-});

@@ -7,9 +7,10 @@ import { useSyncExternalStore } from "react";
 
 import { historyState, isPanesBase, writePanesView } from "./panesRoute.ts";
 
-export const SETTINGS_TABS = ["sessions", "accounts", "display", "devices"] as const;
+// Appearance first (user request 2026-11-20), and it is what Settings opens on.
+export const SETTINGS_TABS = ["display", "chat", "sessions", "accounts", "devices"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
-export const DEFAULT_SETTINGS_TAB: SettingsTab = "sessions";
+export const DEFAULT_SETTINGS_TAB: SettingsTab = "display";
 
 /**
  * Tabs of an earlier layout. Subagents, orphans and the trash had pages of their own, and usage was
@@ -65,6 +66,8 @@ function read(): MainRoute {
   if (current === null || search !== currentSearch) {
     current = parseMainRoute(search);
     currentSearch = search;
+    // Entered by address, by the browser's back button or by the desktop menu: it counts as shown.
+    if (current.view === "settings") lastTab = current.tab;
   }
   return current;
 }
@@ -73,7 +76,18 @@ function notify(): void {
   for (const l of [...listeners]) l();
 }
 
+// The tab Settings was last on in this page: the sidebar's Settings row and the keyboard shortcut
+// open it again there (C3 of the 2026-11-20 review: coming back from a sign-in terminal opened
+// Appearance). Kept for the page's life only; a reload starts from lib/lastView.ts.
+let lastTab: SettingsTab | null = null;
+
+/** The tab Settings opens on: the one last shown in this page, else the route's (the default). */
+export function lastSettingsTab(): SettingsTab {
+  return lastTab ?? read().tab;
+}
+
 function go(route: MainRoute, mode: "push" | "replace", toPanes = false): void {
+  if (route.view === "settings") lastTab = route.tab;
   const url = new URL(window.location.href);
   url.search = writeMainRoute(url.search, route);
   if (toPanes) url.search = writePanesView(url.search, true);
@@ -95,7 +109,7 @@ export function useMainRoute(): MainRoute {
   return useSyncExternalStore(subscribe, read);
 }
 
-export function openSettings(tab: SettingsTab = read().tab, focus: string | null = null): void {
+export function openSettings(tab: SettingsTab = lastSettingsTab(), focus: string | null = null): void {
   const was = read();
   go({ view: "settings", tab, focus }, was.view === "settings" ? "replace" : "push");
 }

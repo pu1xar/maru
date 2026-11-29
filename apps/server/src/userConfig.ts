@@ -170,12 +170,21 @@ export function resolveClaudeBin(
  */
 export function resolveCodexBin(
   pathEnv: string | undefined = process.env.PATH,
-  isFile: (p: string) => boolean = (p) => fs.existsSync(p) && fs.statSync(p).isFile(),
+  isFile: (p: string) => boolean = defaultIsFile,
 ): string {
+  return findCodexBin(pathEnv, isFile) ?? "codex";
+}
+
+function defaultIsFile(p: string): boolean {
+  return fs.existsSync(p) && fs.statSync(p).isFile();
+}
+
+/** The first `codex` on the PATH as an absolute path, or null when the PATH has none (the accounts screen turns Codex off then). */
+export function findCodexBin(pathEnv: string | undefined = process.env.PATH, isFile: (p: string) => boolean = defaultIsFile): string | null {
   for (const dir of (pathEnv ?? "").split(path.delimiter)) {
     if (dir && path.isAbsolute(dir) && isFile(path.join(dir, "codex"))) return path.join(dir, "codex");
   }
-  return "codex";
+  return null;
 }
 
 export interface LoadedConfig {

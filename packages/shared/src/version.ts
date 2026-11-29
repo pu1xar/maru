@@ -5,7 +5,7 @@
 // gitVersion.ts reads N from git; this file is pure so the web bundle can use it.
 
 /** major.minor. Raised by hand in a commit when maru starts a new line (DESIGN.md 2c). */
-export const VERSION_SERIES = "0.1";
+export const VERSION_SERIES = "0.2";
 
 export interface ParsedVersion {
   /** major.minor. */

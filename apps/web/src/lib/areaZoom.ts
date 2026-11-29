@@ -32,7 +32,7 @@ export * from "./areaZoom.logic.ts";
 export type ZoomArea = "chat" | "terminal" | "sidebar" | "panel";
 /** Names in Settings and in the zoom mark's reset button. */
 export const ZOOM_AREA_LABEL: Record<ZoomArea, string> = {
-  chat: "Conversation text size",
+  chat: "Chat text size",
   terminal: "Terminal text size",
   sidebar: "Sidebar scale",
   panel: "Right panel scale",

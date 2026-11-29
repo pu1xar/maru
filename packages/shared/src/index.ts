@@ -71,6 +71,8 @@ export interface SessionSummary {
    * subagent thread.
    */
   archivedAt?: number | null;
+  /** Order inside 보관함, smaller first; null or absent when not archived (DESIGN.md 6d). Filled by the server; null for a subagent thread. */
+  archivePosition?: number | null;
   /** Delete lock (DESIGN.md 6, 잠금): the session is in the user's list (the sidebar, archive included), so it cannot be deleted. Filled by the server. */
   locked?: boolean;
   /**
@@ -228,8 +230,11 @@ export type ClientMessage =
    * `have` (with `rows`): the rows the client kept from an earlier visit of this thread. The
    * answer is `thread.resumed` (the window from the client's first row, with the rows it lacks or
    * holds changed), or the usual snapshot when the server cannot place that first row (DESIGN.md 6r).
+   * `deltas` (with `rows`): the client applies `runsDelta` and `subagentsDelta` of `thread.older` and
+   * takes `thread.resumed` after older pages. Without it every older page carries the whole lists and
+   * a window that changed in the middle comes as a snapshot.
    */
-  | { type: "thread.subscribe"; threadId: string; pageSize?: number; rows?: number; have?: import("./threadWindow.ts").ThreadHave }
+  | { type: "thread.subscribe"; threadId: string; pageSize?: number; rows?: number; have?: import("./threadWindow.ts").ThreadHave; deltas?: boolean }
   | { type: "thread.unsubscribe"; threadId: string }
   /**
    * Older history: `rows` more conversation rows for a windowed subscription, else the previous page.
@@ -248,9 +253,12 @@ export type ClientMessage =
    * Next user message: a UI-driven session gets it at once, a closed one is resumed with it.
    * `attachments` are upload ids (attachments.ts, POST /api/attachments); the text may then be
    * empty. A paired device's connection may not send attachments (DESIGN.md 6n). It shows in
-   * `session.queued` until the model has taken it in (pendingSends.ts).
+   * `session.queued` until the model has taken it in (pendingSends.ts). `now` (a Claude turn
+   * running) then does what "Send now" does for the waiting messages, this one included
+   * (thread.sendNow): the composer's "While a turn is running" setting set to Send now. The answer
+   * is the same `command.result` of `command: "sendNow"`.
    */
-  | { type: "thread.send"; threadId: string; text: string; attachments?: string[]; reqId?: string }
+  | { type: "thread.send"; threadId: string; text: string; attachments?: string[]; now?: boolean; reqId?: string }
   /** Take queued messages back into the composer (pendingSends.ts). */
   | import("./pendingSends.ts").ThreadRecall
   | { type: "thread.interrupt"; threadId: string; reqId?: string }
@@ -311,6 +319,7 @@ export function subagentThreadId(sessionKey: string, agentId: string): string {
 //   PUT    /api/session-pins    PinSessions   -> { ok: true }   order 고정됨
 //   PUT    /api/session-chosen  ChooseSession -> { ok: true }   add to / remove from the list
 //   PUT    /api/session-archive ArchiveSession -> { ok: true }  move to / take out of 보관함
+//   PUT    /api/session-archive-order ArchiveOrder -> { ok: true }  order 보관함 (archives the listed ones not there yet)
 //   PUT    /api/group-fold      SetGroupFolded -> { ok: true }  fold or unfold one sidebar folder
 //   POST   /api/group-fold/import ImportGroupFolds -> { imported: boolean, keys: string[] }  a client's older stored folds, taken once
 //   GET    /api/session-candidates?q=&offset=&limit= -> SessionCandidates (sessions not in the list)
@@ -331,6 +340,8 @@ export interface PinSession { provider: ProviderId; id: string; pinned: boolean 
 export interface PinSessions { keys: string[] }
 /** PUT /api/session-archive: archived true moves the session to 보관함, false takes it out (back to its Group and pin). */
 export interface ArchiveSession { provider: ProviderId; id: string; archived: boolean }
+/** PUT /api/session-archive-order: these `provider:id` keys into 보관함 in this order, top first; other archived sessions keep their places. */
+export interface ArchiveOrder { keys: string[] }
 /**
  * PUT /api/group-fold: one folder folded or unfolded. `key` is the sidebar folder's fold key
  * (`pinned`, `unassigned`, `project:<id>`, or `archive:open` for an open 보관함, which starts folded).

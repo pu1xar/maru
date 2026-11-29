@@ -9,7 +9,7 @@ import { Text } from "./Text.tsx";
 import { CircleAlertIcon, InfoIcon, XIcon, type LucideIcon } from "lucide-react-native";
 import { usePalette } from "../../theme.ts";
 import { Press } from "../Press.tsx";
-import { chat } from "./metrics.ts";
+import { chat, iconLineInset, slopTo } from "./metrics.ts";
 import { useChrome } from "./useChrome.ts";
 
 export function Banner(props: { tone?: "info" | "warning" | "error"; icon: LucideIcon; children: ReactNode }) {
@@ -30,7 +30,7 @@ export function ErrorBox({ message }: { message: string }) {
   const c = useChrome();
   return (
     <View accessibilityRole="alert" style={[styles.box, { backgroundColor: c.errorSurface }]}>
-      <CircleAlertIcon size={14} color={c.errorForeground} style={{ marginTop: 2 }} />
+      <CircleAlertIcon size={14} color={c.errorForeground} style={{ marginTop: iconLineInset(chat.xs, 14) }} />
       <Text style={[chat.xs, { color: c.errorForeground, flex: 1 }]}>{message}</Text>
     </View>
   );
@@ -41,9 +41,9 @@ export function NoticeBox({ message, onClose, embedded }: { message: string; onC
   const c = useChrome();
   return (
     <View accessibilityRole="summary" style={[styles.box, embedded ? styles.embedded : null, { backgroundColor: c.accent }]}>
-      <InfoIcon size={14} color={p.muted} style={{ marginTop: 2 }} />
+      <InfoIcon size={14} color={p.muted} style={{ marginTop: iconLineInset(chat.xs, 14) }} />
       <Text style={[chat.xs, { color: p.text, flex: 1 }]}>{message}</Text>
-      <Press onPress={onClose} accessibilityLabel="Dismiss notice" hitSlop={12} style={styles.close}>
+      <Press onPress={onClose} accessibilityLabel="Dismiss notice" hitSlop={slopTo(20)} style={styles.close}>
         <XIcon size={14} color={p.muted} />
       </Press>
     </View>

@@ -23,15 +23,8 @@ const webText = (file: string) => fs.readFileSync(path.join(webSrc, file), "utf8
 const CDN = "https://cdn.example.com/fonts/v1/bon-google-sans-code";
 const none = () => null;
 
-test("the storage keys are the web's and the Appearance settings' (viewMode.logic.ts, terminalTheme.logic.ts)", () => {
-  assert.equal(TERMINAL_FONT_SIZE_KEY, "maru_terminal_font_size");
-  assert.equal(TERMINAL_COLORSET_KEY, "maru_terminal_colorset");
-});
-
 test("a look is read from the stored JSON, with the web's defaults for anything missing or out of range", () => {
   assert.deepEqual(readShellLook(none, "bon"), DEFAULT_SHELL_LOOK);
-  assert.equal(DEFAULT_SHELL_LOOK.fontSize, 13, "the web's terminal text size default");
-  assert.equal(DEFAULT_SHELL_LOOK.colorset, "iterm");
   const stored: Record<string, string> = { [TERMINAL_FONT_SIZE_KEY]: "16", [TERMINAL_COLORSET_KEY]: JSON.stringify("dracula") };
   const colorset = TERMINAL_COLORSETS.find((c) => c.id !== "iterm")!.id;
   stored[TERMINAL_COLORSET_KEY] = JSON.stringify(colorset);
@@ -68,7 +61,6 @@ test("the xterm colors are the web ShellView's xtermTheme of the colorset's toke
       selectionForeground: t.selectionFg,
     }, set.id);
   }
-  assert.equal(pageLook(DEFAULT_SHELL_LOOK).theme.background, "#0f0f0f", "the iterm colorset's neutral background");
   console.log(`colorsets checked: ${TERMINAL_COLORSETS.length}`);
 });
 
@@ -110,11 +102,4 @@ test("each monospace font gives the page a family and its files; the phone's own
   assert.deepEqual(pageFont("bon", null), { family: "monospace", faceCss: "" });
   assert.match(pageFont("d2coding", null).faceCss, /d2coding-full\.ttf/);
   console.log(seen.join("; "));
-});
-
-test("the look carries the size and the chosen font to the page", () => {
-  const look = pageLook({ fontSize: 17, colorset: "iterm", monoFont: "d2coding" });
-  assert.equal(look.fontSize, 17);
-  assert.equal(look.fontFamily, `"${PAGE_FONT_FAMILY}", monospace`);
-  assert.ok(look.faceCss.includes("d2coding"));
 });

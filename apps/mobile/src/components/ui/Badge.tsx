@@ -4,7 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { Text } from "./Text.tsx";
 import type { BadgeVariant } from "../../lib/sidebarColors.ts";
 import { useSidebarColors } from "../sidebar/useSidebarColors.ts";
-import { ui } from "./metrics.ts";
+import { BADGE_SM, ui } from "./metrics.ts";
 
 export function Badge(props: { variant: BadgeVariant; label: string }) {
   const sc = useSidebarColors();
@@ -17,5 +17,5 @@ export function Badge(props: { variant: BadgeVariant; label: string }) {
 }
 
 const styles = StyleSheet.create({
-  badge: { height: 20, minWidth: 20, borderRadius: 4, paddingHorizontal: 3, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  badge: { ...BADGE_SM, alignItems: "center", justifyContent: "center", flexShrink: 0 },
 });

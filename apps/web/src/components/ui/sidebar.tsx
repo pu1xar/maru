@@ -225,18 +225,23 @@ function SidebarProvider({
 
   const state = resolveSidebarState({ isMobile, open, openMobile });
 
-  const contextValue: SidebarContextProps = {
-    isMobile,
-    open,
-    openMobile,
-    mobileSheetMounted,
-    setMobileSheetMounted,
-    setOpen: store.setOpen,
-    setOpenMobile: store.setOpenMobile,
-    state,
-    toggleSidebar: store.toggle,
-    onCollapse: store.onCollapse,
-  };
+  // Memoized (maru): the page re-renders its provider for every session list update, and a new
+  // value would re-render every useSidebar() reader, the whole session list among them.
+  const contextValue = React.useMemo<SidebarContextProps>(
+    () => ({
+      isMobile,
+      open,
+      openMobile,
+      mobileSheetMounted,
+      setMobileSheetMounted,
+      setOpen: store.setOpen,
+      setOpenMobile: store.setOpenMobile,
+      state,
+      toggleSidebar: store.toggle,
+      onCollapse: store.onCollapse,
+    }),
+    [isMobile, open, openMobile, mobileSheetMounted, state, store],
+  );
 
   return (
     <SidebarContext value={contextValue}>
@@ -751,7 +756,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button flex w-full cursor-pointer items-center gap-[var(--sidebar-control-gap)] overflow-hidden text-left outline-hidden ring-ring transition-[width,height,padding] hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-64 data-[active=true]:bg-sidebar-row-selected data-[active=true]:font-medium data-[active=true]:text-sidebar-foreground data-[state=open]:hover:bg-sidebar-row-hover data-[state=open]:hover:text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-[var(--sidebar-content-inset)]! [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--sidebar-icon-color)] hover:[&>svg]:text-sidebar-foreground active:[&>svg]:text-sidebar-foreground data-[active=true]:[&>svg]:text-sidebar-foreground",
+  "peer/menu-button flex w-full cursor-pointer items-center gap-[var(--sidebar-control-gap)] overflow-hidden text-left outline-hidden ring-ring transition-[width,height,padding] hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-64 data-[active=true]:bg-sidebar-row-selected data-[active=true]:font-medium data-[active=true]:text-sidebar-foreground light:data-[active=true]:text-sidebar-foreground data-[state=open]:hover:bg-sidebar-row-hover data-[state=open]:hover:text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-[var(--sidebar-content-inset)]! [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--sidebar-icon-color)] hover:[&>svg]:text-sidebar-foreground active:[&>svg]:text-sidebar-foreground data-[active=true]:[&>svg]:text-sidebar-foreground",
   {
     defaultVariants: {
       size: "default",
@@ -766,7 +771,8 @@ const sidebarMenuButtonVariants = cva(
         sm: "h-7 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-xs",
       },
       variant: {
-        default: "font-medium text-sidebar-muted-foreground/80",
+        // The light theme draws the idle label at full muted strength: at 80% it was 3.77:1 (review C4); the chosen row is told by weight, a bar and a ring (A14).
+        default: "font-medium text-sidebar-muted-foreground/80 light:text-sidebar-muted-foreground light:hover:text-sidebar-foreground light:active:text-sidebar-foreground",
         outline: "bg-sidebar-control-surface ring-1 ring-sidebar-border",
       },
     },

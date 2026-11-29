@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AccountsStatus } from "../../../../packages/shared/src/accounts.ts";
-import { accountViews, restartNote } from "./accountsView.logic.ts";
+import { restartNote, usageRows } from "./accountsView.logic.ts";
 
 const STATUS: AccountsStatus = {
   accounts: [
@@ -19,18 +19,16 @@ const STATUS: AccountsStatus = {
   configError: null,
 };
 
-test("each account shows the web's words and badge tints, Detected, and the restart note", () => {
-  const v = accountViews(STATUS);
-  assert.deepEqual(v.map((x) => [x.id, x.statusLabel, x.statusVariant, x.detected, x.note]), [
-    ["claude", "Signed in", "success", true, null],
-    ["codex-w", "Not signed in", "warning", false, "Restart maru to use this account"],
-    ["old", "Unknown", "outline", false, "Removed from the config file. Restart maru to stop using it"],
-    ["nocli", "CLI not found", "error", false, null],
-  ]);
-  assert.equal(new Set(v.map((x) => x.key)).size, 4);
+test("the usage switches show as two rows with their state and the restart a change waits for", () => {
+  const [claude, codex] = usageRows({ ...STATUS, claudeUsage: true, claudeUsageRunning: true, codexUsage: false, codexUsageRunning: true });
+  assert.deepEqual([claude!.key, claude!.on, claude!.pending], ["claude", true, false]);
+  assert.deepEqual([codex!.key, codex!.on, codex!.pending], ["codex", false, true]);
+  assert.match(claude!.termsUrl ?? "", /^https:\/\//);
+  assert.equal(codex!.termsUrl, null);
 });
 
 test("the restart line shows only when the server says so", () => {
-  assert.match(restartNote(STATUS) ?? "", /Restart maru/);
+  assert.ok(restartNote(STATUS));
+  assert.match(restartNote({ ...STATUS, runMode: "pm2", runName: "maru" })?.description ?? "", /^Run "pm2 restart maru"/);
   assert.equal(restartNote({ ...STATUS, restartNeeded: false }), null);
 });

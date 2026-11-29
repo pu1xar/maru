@@ -10,6 +10,7 @@ import {
   type TimelineEntriesProjection,
 } from "../../../web/src/session-logic.ts";
 import {
+  LIVE_ACTIVITY_ROW_ID,
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRowsWithState,
   timelineTurnFoldRunIdsByEntryId,
@@ -115,4 +116,17 @@ export function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
   if (next.has(value)) next.delete(value);
   else next.add(value);
   return next;
+}
+
+/**
+ * The rows the list virtualizes and the running turn's live rows at the end (the activity row and
+ * the rows after it), which the Android list draws under its cells instead. New rows arrive just
+ * before the activity row, so in the list it moved past the cells drawn so far, left them for one
+ * commit and came back in the next: the content was shorter for a frame, the native scroll view
+ * pulled the offset up to its new end, and a list at the end jumped up and back (DESIGN.md "끝
+ * 따라가기"). Drawn under the cells it stays mounted.
+ */
+export function splitLiveTail<T extends { readonly id: string }>(rows: readonly T[]): { listed: readonly T[]; live: readonly T[] } {
+  const at = rows.findIndex((row) => row.id === LIVE_ACTIVITY_ROW_ID);
+  return at < 0 ? { listed: rows, live: [] } : { listed: rows.slice(0, at), live: rows.slice(at) };
 }

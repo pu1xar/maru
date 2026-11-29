@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { EMPTY_LAYOUT, computeFrames, describeLayout, dropHitAt, openSession, splitPane, type FrameOptions, type PaneLayout } from "./paneLayout.ts";
-import { activeLayout, describeTabs, placeSessionAt, tabsOf, type PaneTabs } from "./paneTabs.ts";
+import { activeLayout, placeSessionAt, tabsOf, type PaneTabs } from "./paneTabs.ts";
 
 const OPTS: FrameOptions = { minWidth: 360, minHeight: 240, gap: 1 };
 
@@ -15,7 +15,6 @@ function ids(prefix = "p") {
 }
 
 const text = (l: PaneLayout) => describeLayout(l.root, (p) => `${p.id}:${p.sessionKey ?? "-"}`);
-const showTabs = (t: PaneTabs) => describeTabs(t, text);
 
 /** One pane p1 showing A, in a 1200x600 area. */
 function one(): PaneTabs {
@@ -114,5 +113,4 @@ test("placeSessionAt: a session another tab shows brings that tab up", () => {
   const res = placeSessionAt(t, "C", { x: 0, y: 0 }, SIZE, OPTS);
   assert.equal(res.outcome, "focused");
   assert.equal(res.tabs.active, "t2");
-  assert.ok(showTabs(res.tabs).length > 0);
 });

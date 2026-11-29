@@ -11,6 +11,8 @@ export interface ThreadSubscribeOptions {
   rows?: number;
   /** With `rows`: the rows the client kept from an earlier visit (threads/windowed.ts resumeWindow, DESIGN.md 6r). */
   have?: ThreadHave;
+  /** With `rows`: the client takes runs and subagents as deltas on older pages and the in-place resume (windowed.ts). */
+  deltas?: boolean;
 }
 
 /** One provider's conversation threads. */

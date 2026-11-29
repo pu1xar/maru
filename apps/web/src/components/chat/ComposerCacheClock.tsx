@@ -3,7 +3,7 @@
 // come from `promptCacheView` (packages/shared/src/promptCache.ts); this draws them and repaints on a timer.
 import { promptCacheView, type ThreadPromptCache } from "@maru/shared";
 import { ClockIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 
 import { serverNow } from "~/lib/serverClock";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -11,12 +11,22 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 /** Repaint interval; the label moves by whole minutes and the expiry follows within this. */
 const REPAINT_MS = 10_000;
 
+const labels = new Map<string, string>();
+let formatter: Intl.DateTimeFormat | null = null;
+
+/** The clock time of `iso`; one shared formatter and one answer per timestamp, since toLocaleTimeString builds a formatter on every call. */
 function timeLabel(iso: string): string {
+  const known = labels.get(iso);
+  if (known !== undefined) return known;
   const t = new Date(iso);
-  return Number.isNaN(t.getTime()) ? "" : t.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  formatter ??= new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const label = Number.isNaN(t.getTime()) ? "" : formatter.format(t);
+  if (labels.size > 50) labels.clear();
+  labels.set(iso, label);
+  return label;
 }
 
-export function ComposerCacheClock(props: { cache: ThreadPromptCache | null | undefined; running: boolean }) {
+export const ComposerCacheClock = memo(function ComposerCacheClock(props: { cache: ThreadPromptCache | null | undefined; running: boolean }) {
   const [, repaint] = useState(0);
   const active = props.cache != null && !props.running;
   useEffect(() => {
@@ -45,4 +55,4 @@ export function ComposerCacheClock(props: { cache: ThreadPromptCache | null | un
       <TooltipPopup side="top">{view.tooltip}</TooltipPopup>
     </Tooltip>
   );
-}
+});

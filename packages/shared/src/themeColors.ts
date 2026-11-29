@@ -18,8 +18,10 @@ export interface ThemeColors {
   foreground: string;
   mutedForeground: string;
   border: string;
-  /** Control outlines (inputs, switches). */
+  /** Control fills (the switch track, a segmented line's track, a hover tint under inputs). */
   input: string;
+  /** Control outlines (inputs, selects, checkboxes) and the light switch track: 3:1 against the surface under them. */
+  controlBorder: string;
   /** The accent, and the text on it. */
   primary: string;
   primaryForeground: string;
@@ -69,6 +71,7 @@ const light: ThemeColors = {
   mutedForeground: "#62626d", // between zinc-500 and zinc-600, 4.5:1 on the light fills
   border: "#e4e4e7", // zinc-200
   input: "#d4d4d8", // zinc-300
+  controlBorder: "#8c8c95", // 3.25:1 on the canvas, 3.33:1 on a card (WCAG 1.4.11 asks 3:1)
   // The light accents are one family of calmer colors (user 2026-11-17: the blue and the red were
   // too vivid): chroma about 0.10 to 0.17 instead of Tailwind's 0.2+. Text colors reach 4.5:1 on the
   // canvas, dot and icon colors 3:1, the error fill 4.5:1 under white text (a destructive button).
@@ -96,6 +99,7 @@ const dark: ThemeColors = {
   mutedForeground: "#a1a1a1", // neutral-400
   border: "rgba(255, 255, 255, 0.08)",
   input: "rgba(255, 255, 255, 0.11)",
+  controlBorder: "rgba(255, 255, 255, 0.38)", // 3.4:1 on the canvas, 3.6:1 on levels 1 and 2
   primary: "#346bf1",
   primaryForeground: "#ffffff",
   accent: "rgba(255, 255, 255, 0.04)",

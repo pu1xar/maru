@@ -9,6 +9,7 @@ import {
   writeCollapsedGroupsCache,
 } from "./lib/collapsedGroups.ts";
 import { socketHub, type Connection } from "./lib/socket.ts";
+import { settleSessions } from "./lib/settledSessions.ts";
 import { importGroupFolds, setGroupFolded } from "./projectsApi.ts";
 
 export type { Connection };
@@ -19,6 +20,45 @@ export function useConnection(): Connection {
   return useSyncExternalStore(hub.subscribeConnection, hub.getConnection);
 }
 
+/** The session list with every change, quiet ones included, as an external store. */
+export interface LiveSessions {
+  get: () => ReadonlyMap<string, SessionSummary>;
+  set: (next: ReadonlyMap<string, SessionSummary>) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function createLiveSessions(): LiveSessions {
+  let current: ReadonlyMap<string, SessionSummary> = new Map();
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set: (next) => {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+const NO_SUBSCRIPTION = () => () => {};
+
+/**
+ * `live`'s list while `enabled` (a screen that draws times and sizes is open), else `settled`, so
+ * the page re-renders for a quiet change only while such a screen shows.
+ */
+export function useLiveSessions(
+  live: LiveSessions,
+  settled: ReadonlyMap<string, SessionSummary>,
+  enabled: boolean,
+): ReadonlyMap<string, SessionSummary> {
+  return useSyncExternalStore(enabled ? live.subscribe : NO_SUBSCRIPTION, enabled ? live.get : () => settled);
+}
+
 /**
  * Live session index and project list over the shared /ws connection (lib/socket.ts). The server
  * resends a full `hello` after every reconnect. Project writes go over HTTP (projectsApi.ts) and
@@ -26,7 +66,10 @@ export function useConnection(): Connection {
  * the only state.
  */
 export function useSessions(): {
-  sessions: Map<string, SessionSummary>;
+  /** The list without quiet changes (lib/settledSessions.ts). */
+  sessions: ReadonlyMap<string, SessionSummary>;
+  /** Every change, for a screen that draws times and sizes (useLiveSessions). */
+  live: LiveSessions;
   projects: Project[];
   connection: Connection;
   /** The first `hello` has arrived; before it, an empty list says nothing about the server's. */
@@ -36,7 +79,11 @@ export function useSessions(): {
   /** Folds or unfolds one folder: shown at once, sent as that one key, and settled by the server's list. */
   setFolded: (key: string, folded: boolean) => void;
 } {
-  const [sessions, setSessions] = useState<Map<string, SessionSummary>>(new Map());
+  // `sessions` drops quiet changes (lib/settledSessions.ts): a streaming session's writes move only
+  // its time and size, and re-rendering the page for each one made typing heavy. `live` holds every
+  // change for the screens that draw those (settings, the dashboard).
+  const [live] = useState(createLiveSessions);
+  const [sessions, setSessions] = useState<ReadonlyMap<string, SessionSummary>>(live.get);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loaded, setLoaded] = useState(false);
   // Until the server answers, the copy of its last list (first paint without a flash of open folders).
@@ -52,7 +99,9 @@ export function useSessions(): {
     () =>
       socketHub().onMessage((msg) => {
         if (msg.type === "hello") {
-          setSessions(new Map(msg.sessions.map((s) => [s.key, s])));
+          const all = new Map(msg.sessions.map((s) => [s.key, s]));
+          live.set(all);
+          setSessions(all);
           // A server built before the projects contract sends no list.
           setProjects(msg.projects ?? []);
           setLoaded(true);
@@ -74,12 +123,11 @@ export function useSessions(): {
           }
         } else if (msg.type === "index") {
           const e = msg.event;
-          setSessions((prev) => {
-            const next = new Map(prev);
-            if (e.type === "upsert") next.set(e.session.key, e.session);
-            else next.delete(e.key);
-            return next;
-          });
+          const next = new Map(live.get());
+          if (e.type === "upsert") next.set(e.session.key, e.session);
+          else next.delete(e.key);
+          live.set(next);
+          setSessions((prev) => settleSessions(prev, next));
         } else if (msg.type === "projects") {
           setProjects(msg.projects);
         } else if (msg.type === "foldedGroups") {
@@ -105,5 +153,5 @@ export function useSessions(): {
     });
   };
 
-  return { sessions, projects, connection, loaded, folded, setFolded };
+  return { sessions, live, projects, connection, loaded, folded, setFolded };
 }

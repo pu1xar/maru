@@ -12,12 +12,13 @@
 // it first. The toggle sits at the conversation header's right end while the panel is closed and
 // at the tab strip's right end while it is open, the same spot.
 import type { SessionAgentView } from "@maru/shared";
-import { BotIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FilesIcon, FolderIcon, PanelRightIcon, XIcon } from "lucide-react";
+import { BotIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, FolderTreeIcon, PanelRightIcon, XIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { useResizeDrag } from "~/hooks/useResizeDrag";
 import { areaZoomAttributes, useAreaZoom } from "~/lib/areaZoom";
 import { observeResize } from "~/lib/observeResize";
+import { HEADER_GROUP_CLASS, HEADER_ICON_CLASS } from "~/lib/headerControls.logic";
 import { cn } from "~/lib/utils";
 import { shortPath } from "~/model";
 import {
@@ -140,7 +141,7 @@ export function FilesButton({ pressed, onToggle }: { pressed: boolean; onToggle:
           <Button
             data-files-button=""
             aria-pressed={pressed}
-            size="icon-xs"
+            size="chrome"
             variant={pressed ? "secondary" : "ghost-muted"}
             aria-label="Files"
             className="shrink-0"
@@ -148,7 +149,7 @@ export function FilesButton({ pressed, onToggle }: { pressed: boolean; onToggle:
           />
         }
       >
-        <FilesIcon aria-hidden className="size-3.5" />
+        <FolderTreeIcon aria-hidden className={HEADER_ICON_CLASS} />
       </TooltipTrigger>
       <TooltipPopup side="bottom">Files</TooltipPopup>
     </Tooltip>
@@ -187,11 +188,11 @@ export function RightPanelToggle({ open, onToggle }: { open: boolean; onToggle: 
             aria-label={PANEL_LABEL}
             data-right-panel-toggle=""
             variant="ghost"
-            size="sm"
+            size="chrome"
           />
         }
       >
-        <PanelRightIcon className="size-4" />
+        <PanelRightIcon className={HEADER_ICON_CLASS} />
       </TooltipTrigger>
       <TooltipPopup side="bottom">
         {PANEL_LABEL} ({PANEL_SHORTCUT_LABEL})
@@ -533,7 +534,7 @@ function TabStrip({
         onClick={() => panel.activate(EXPLORER_TAB)}
       >
         <span className="flex size-4 shrink-0 items-center justify-center">
-          <FilesIcon aria-hidden className="size-3" />
+          <FolderTreeIcon aria-hidden className="size-3" />
         </span>
         Files
       </button>
@@ -572,7 +573,7 @@ function TabStrip({
         </div>
       </ScrollArea>
       {scroll.overflow ? (
-        <div role="group" aria-label="Scroll tabs" className="flex shrink-0 items-center gap-0.5">
+        <div role="group" aria-label="Scroll tabs" className={HEADER_GROUP_CLASS}>
           <ScrollTabsButton label="Scroll tabs left" disabled={!scroll.left} onClick={() => scrollTabs(-1)}>
             <ChevronLeftIcon />
           </ScrollTabsButton>
@@ -593,7 +594,7 @@ function ScrollTabsButton(props: { label: string; disabled: boolean; onClick: ()
         render={
           // A disabled button gets no pointer events; the span keeps the tooltip working.
           <span className="inline-flex">
-            <Button aria-label={props.label} disabled={props.disabled} onClick={props.onClick} size="icon-xs" variant="ghost">
+            <Button aria-label={props.label} disabled={props.disabled} onClick={props.onClick} size="chrome" variant="ghost">
               {props.children}
             </Button>
           </span>
