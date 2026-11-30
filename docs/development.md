@@ -30,7 +30,7 @@ Both come from an isolated maru on a scratch home folder with made-up sessions, 
 
 - Screenshots: `node scripts/screenshots/capture.mjs` writes the stills in `docs/assets` (`--only hero,dashboard` for some of them). The header of the script lists its options
 - Demo: `node scripts/screenshots/demo.mjs --out <dir>` records a scripted walk through the UI and composes it with `scripts/screenshots/compose.mjs` into `maru-demo.mp4` (1920x1080), `maru-demo@2x.mp4` (3840x2160) and an animated `maru-demo.webp` (1920x1080 at 20 fps, sharp at 2x in GitHub's README column). The recording logs every action with its time and coordinates, and the compositor draws the window frame, the cursor, click ripples and the camera moves from that log. It needs `ffmpeg` and `img2webp`
-- The README shows `docs/assets/demo.webp`, a copy of `maru-demo.webp`. GitHub plays a video inline only from an uploaded attachment, so the MP4 is not kept in the repository
+- The README plays `maru-demo.mp4` as an uploaded GitHub attachment (GitHub plays a video inline only from one): drag the new MP4 into GitHub's editor on README.md and put the `user-attachments` URL it gives on the README's demo line. The MP4 and the animated WebP are not kept in the repository
 
 ## Project layout
 

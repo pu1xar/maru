@@ -24,9 +24,7 @@
   <a href="https://github.com/pu1xar/maru/releases/latest"><img src="https://img.shields.io/github/v/release/pu1xar/maru" alt="Latest release" /></a>
 </p>
 
-<p align="center">
-  <img src="docs/assets/demo.webp" width="100%" alt="A 35 second walk through maru: the session list of three accounts, a Claude session that a terminal runs updating live with a passing test, the model picker with version chips and the effort slider dragged to high, a search for rate limit that opens the matching conversation, and split view with three sessions and a shell" />
-</p>
+https://github.com/user-attachments/assets/f64150a4-b2d6-43b3-91b2-2b7818e57035
 
 ## Why maru
 
