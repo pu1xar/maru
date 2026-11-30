@@ -16,7 +16,7 @@ maru runs coding agents with permission prompts off and opens shells, so anyone 
 - The Android and desktop apps connect to a separate device listener (`MARU_DEVICE_PORT`, off by default, also loopback). A one-time pairing code, valid while the pairing dialog is open, is exchanged for a device token. The server stores only SHA-256 hashes of codes and tokens. A device's kind decides which routes its token reaches, and device management is available on the web listener only
 - The Claude session host listens on a unix socket with mode 0600
 - Reaching maru from outside the machine needs your own authenticating reverse proxy in front of it, with HTTPS
-- maru is a single-user tool. It is not meant to host sessions for other people, and Anthropic's terms do not allow routing other users through your Claude plan credentials (see [Authentication and Anthropic's terms](README.md#authentication-and-anthropics-terms))
+- maru is a single-user tool. It is not meant to host sessions for other people, and Anthropic's terms do not allow routing other users through your Claude plan credentials (see [Authentication and Anthropic's terms](docs/anthropic-terms.md))
 
 ## Scope
 

@@ -376,9 +376,12 @@ export function buildWorld({ home, pids }) {
 
   const now = Date.now();
   const s = {};
+  // The transcripts stay open so the demo recording (demo.mjs) can append to a running one.
+  const transcripts = {};
   const add = (key, dir, t, opts) => {
-    saveClaude(dir, t, opts);
+    const file = saveClaude(dir, t, opts);
     s[key] = { provider: "claude", account: dir === work ? "claude-work" : "claude-personal", id: t.sessionId, cwd: t.cwd };
+    transcripts[key] = { t, file };
   };
 
   add("cart", work, cartFix(web, now - 40 * MIN));
@@ -406,6 +409,7 @@ export function buildWorld({ home, pids }) {
     accounts: { work, personal, codexHome },
     repos: { web, api, trail },
     sessions: s,
+    transcripts,
     codex,
   };
 }

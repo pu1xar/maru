@@ -1,12 +1,15 @@
 // The split view's tab strip (DESIGN.md 6k): tmux's windows as a bar on top, one tab per split
 // layout. It is the page's PageHeader (the height, the room for the floating sidebar toggle,
-// `data-titlebar` for the desktop app's drag region), whose own bottom line is replaced by pieces, drawn like
-// the tabs of a browser or a code editor: tabs fill the bar's height with a divider between them,
-// the shown tab is the content's own surface and the bar's bottom line breaks under it, every tab
-// has its own close button, the + follows the last tab, and a middle click closes. The bottom line
-// is drawn piece by piece (each tab, the gutters, the free space) because the shown tab must be able
-// to be see-through (the desktop window backdrop) and so cannot cover a line behind it. Renaming is
-// F2 or the menu, never a double click.
+// `data-titlebar` for the desktop app's drag region), whose own surface and bottom line are replaced by pieces, drawn like
+// Chrome's tabs: the shown tab is the content's own surface, raised with rounded top corners and
+// outward curved feet that carry its outline into the bar's bottom line, which breaks under it; the
+// others lie flat on the bar with short separators between them and a rounded hover fill; tabs
+// overlap by a foot. Every tab has its own close button (seen on the shown and the hovered tab), the
+// + follows the last tab, and a middle click closes. The bar and its bottom line are drawn piece by
+// piece (each tab, the gutters, the free space) because the shown tab must show exactly the surface
+// of the content under it, which over the desktop window backdrop is see-through: it cannot cover a
+// bar or a line behind it. The shape, feet, separators and the tabs' share of the bar are index.css
+// rules on the tab's data attributes. Renaming is F2 or the menu, never a double click.
 // Tabs reorder by dragging through the page's DndContext (paneDnd.tsx); the menu moves them too,
 // which is also how a touch screen does it.
 import { useDndMonitor, useDraggable, useDroppable } from "@dnd-kit/core";
@@ -35,22 +38,46 @@ const KEYS = paneKeyLabels(IS_MAC);
 /** A scroll position within this many px of an end counts as at that end (RightPanel's tolerance). */
 const SCROLL_EDGE_TOLERANCE = 1;
 
-/** A tab's smallest width in spacing steps (TAB_CLASS's `min-w-28`, 7rem at the default scale); the strip scrolls once the tabs need more. */
-const TAB_MIN_SPACING = 28;
+/** A tab's smallest width in spacing steps (TAB_CLASS's `min-w-18`, 4.5rem at the default scale); the strip scrolls once the tabs need more. */
+const TAB_MIN_SPACING = 18;
+/** How far neighbouring tabs overlap in spacing steps (TAB_CLASS's `not-first:-ml-2`, index.css `--tab-foot`). */
+const TAB_OVERLAP_SPACING = 2;
 /**
- * A tab fills the bar's height. It starts at 12rem and shrinks toward its minimum as tabs are
- * added (a browser's tab strip); past the minimum the strip scrolls. Each tab owns its bottom line
- * and its right divider.
+ * A tab fills the bar's height, its shape starting two steps below the bar's top (`pt-2`, index.css
+ * `--tab-top`, Chrome's gap above its tabs); its content is centered in the body under that gap. It starts at 15rem
+ * and shrinks evenly toward its minimum as tabs are added (Chrome's tab strip); past the minimum the
+ * strip scrolls. Neighbours overlap by the shown tab's foot, which the side padding keeps the content
+ * off. Each tab owns its piece of the bottom line, its shape and its separator (index.css,
+ * `[data-strip-tab]`, which the tab carries with TabShape inside).
  */
 export const TAB_CLASS =
-  "group/tab relative flex h-full w-48 min-w-28 shrink cursor-pointer items-center gap-0.5 border-r border-b border-border pl-3 pr-1.5 text-sm [-webkit-app-region:no-drag]";
+  "group/tab relative isolate flex h-full w-60 min-w-18 shrink cursor-pointer items-center gap-0.5 pt-2 pr-3 pb-0.5 pl-4 text-sm not-first:-ml-2 [-webkit-app-region:no-drag]";
 export const TAB_STATE_CLASS = {
-  // The shown tab is the content's surface and has no bottom line: it reads as one with the panes.
-  active: "border-b-transparent bg-background text-foreground",
-  idle: "text-muted-foreground hover:bg-accent hover:text-foreground",
+  // The shown tab is drawn over its neighbours' overlap, so its feet cover their edge.
+  active: "z-1 text-foreground",
+  idle: "text-muted-foreground hover:text-foreground",
 } as const;
-/** The bar's bottom line under everything that is not a tab; the bar's own surface is `bg-sidebar`. */
-export const BAR_LINE_CLASS = "border-b border-border";
+/** A tab's close button: seen on the shown tab and on a hovered or focused one, like Chrome; a tab that is neither gives its room to the name. */
+export const TAB_CLOSE_CLASS = {
+  base: "flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:size-7",
+  // Touch has no hover: the shown tab keeps its close button, the others have none.
+  idle: "hidden group-focus-within/tab:flex group-hover/tab:flex max-sm:hidden",
+} as const;
+/**
+ * The strip's PageHeader paints neither the bar nor its line (each piece paints its own share, so
+ * the shown tab can leave a hole in the bar), and its padding moves into the pieces.
+ */
+export const STRIP_HEADER_CLASS =
+  "gap-0 border-b-0 bg-transparent p-0 [[data-sidebar-state=collapsed]_&]:pl-0 max-md:[[data-sidebar-state=expanded]_&]:pl-0";
+/** A piece of the bar that is not a tab: the bar's surface (`bg-sidebar`, the PageHeader's) and its bottom line. */
+export const BAR_PIECE_CLASS = "border-b border-border bg-sidebar";
+/** A group of the bar's buttons: centered on the tabs' body under the `pt-2` gap, as Chrome's + is. */
+export const BAR_BUTTONS_CLASS = "flex h-full shrink-0 items-center pt-2";
+
+/** The tab's shape under its content (index.css `[data-tab-shape]`): the shown tab's raised face, a hovered tab's fill. */
+export function TabShape() {
+  return <span aria-hidden data-tab-shape="" />;
+}
 
 /** `active.data` of a tab dragged along the strip, and `over.data` of a tab a drag is over. */
 interface TabDragData {
@@ -125,15 +152,15 @@ export function SplitTabs({ sessionName }: { sessionName: (sessionKey: string) =
 
   return (
     <>
-      <PageHeader data-split-tabs="" className="gap-0 border-b-0 p-0 [[data-sidebar-state=collapsed]_&]:pl-0 max-md:[[data-sidebar-state=expanded]_&]:pl-0">
+      <PageHeader data-split-tabs="" className={STRIP_HEADER_CLASS}>
         {/* The header's own padding (the sidebar toggle's room on the left, the window controls' on
             the right) moves into these two pieces so the bottom line runs under them. */}
         <div
           aria-hidden
-          className={cn("h-full shrink-0 pl-(--workspace-gutter-start)", BAR_LINE_CLASS, COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS)}
+          className={cn("h-full shrink-0 pl-(--workspace-gutter-start)", BAR_PIECE_CLASS, COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS)}
         />
         <ScrollArea ref={strip.attachList} radius="none" hideScrollbars className="h-full w-auto min-w-0 flex-[0_1_auto]">
-          <div role="group" aria-label="Split tabs" className="flex h-full w-full" style={{ minWidth: `calc(var(--spacing) * ${tabs.length * TAB_MIN_SPACING})` }}>
+          <div role="group" aria-label="Split tabs" className="flex h-full w-full" style={{ minWidth: `calc(var(--spacing) * ${tabs.length * TAB_MIN_SPACING - Math.max(0, tabs.length - 1) * TAB_OVERLAP_SPACING})` }}>
             {tabs.map((tab, i) => (
               <StripTab
                 key={tab.id}
@@ -155,17 +182,18 @@ export function SplitTabs({ sessionName }: { sessionName: (sessionKey: string) =
             ))}
           </div>
         </ScrollArea>
-        <div className={cn("flex h-full shrink-0 items-center px-1", BAR_LINE_CLASS)}>
+        <div className={cn(BAR_BUTTONS_CLASS, "px-1", BAR_PIECE_CLASS)}>
           <StripButton label={`New tab (${KEYS.newTab})`} onClick={() => paneActions.addTab()}>
             <PlusIcon />
           </StripButton>
         </div>
         {/* The free space between the tabs and the right-hand buttons: the window's drag area. */}
-        <div aria-hidden className={cn("h-full min-w-0 flex-1", BAR_LINE_CLASS)} />
+        <div aria-hidden className={cn("h-full min-w-0 flex-1", BAR_PIECE_CLASS)} />
         <div
           className={cn(
-            "flex h-full shrink-0 items-center gap-0.5 pl-1 pr-[calc(var(--workspace-controls-right)+1px)]",
-            BAR_LINE_CLASS,
+            BAR_BUTTONS_CLASS,
+            "gap-0.5 pl-1 pr-[calc(var(--workspace-controls-right)+1px)]",
+            BAR_PIECE_CLASS,
           )}
         >
           {strip.scroll.overflow ? (
@@ -267,12 +295,14 @@ function StripTab(props: {
     <div
       ref={setRef}
       data-tab-id={tab.id}
+      data-strip-tab=""
       data-active-tab={props.active}
+      data-dragging={props.dragging || undefined}
       data-drop-side={props.dropSide ?? undefined}
       className={cn(
         TAB_CLASS,
         props.active ? TAB_STATE_CLASS.active : TAB_STATE_CLASS.idle,
-        props.dragging && "z-10 cursor-grabbing border-b-border bg-popover text-foreground shadow-md",
+        props.dragging && "z-10 cursor-grabbing text-foreground",
       )}
       // Along the strip only: a tab moves sideways.
       style={drag.transform ? { transform: `translate3d(${drag.transform.x}px, 0, 0)` } : undefined}
@@ -290,6 +320,7 @@ function StripTab(props: {
       }}
       onContextMenu={props.onContextMenu}
     >
+      <TabShape />
       {props.dropSide ? (
         <span
           aria-hidden
@@ -313,11 +344,7 @@ function StripTab(props: {
         <button
           type="button"
           aria-label={`Close ${props.label}`}
-          className={cn(
-            "flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:size-7",
-            // Touch has no hover: the shown tab keeps its close button, the others have none.
-            !props.active && "opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100 max-sm:hidden",
-          )}
+          className={cn(TAB_CLOSE_CLASS.base, !props.active && TAB_CLOSE_CLASS.idle)}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={props.onClose}
         >

@@ -7,16 +7,26 @@
 // too, so the two always list and select the same shells.
 import type { ShellInfo } from "@maru/shared";
 import { MoreHorizontalIcon, PlusIcon, XIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { createShellIn, refreshShells, useActiveShellId, useShellList } from "~/lib/shellList";
 import { cycleShell, pickActive, rememberActiveShell, shellLabels } from "~/lib/shellTabs";
 import { matchShellKey, shellKeyLabels } from "~/lib/shellKeys";
 import { takeNewShellRequest, useNewShellRequests } from "~/lib/terminalRoute";
+import { luminance, resolveTerminalTokens, useTerminalTheme } from "~/lib/terminalTheme";
 import { cn } from "~/lib/utils";
 import { PageHeader } from "../PageHeader";
-import { BAR_LINE_CLASS, StripButton, TAB_CLASS, TAB_STATE_CLASS } from "../split/SplitTabs";
+import {
+  BAR_BUTTONS_CLASS,
+  BAR_PIECE_CLASS,
+  STRIP_HEADER_CLASS,
+  StripButton,
+  TAB_CLASS,
+  TAB_CLOSE_CLASS,
+  TAB_STATE_CLASS,
+  TabShape,
+} from "../split/SplitTabs";
 import { ShellActionMenu, useAnchoredMenu } from "../ProjectMenus";
 import { Button } from "../ui/button";
 import { endShell, openShellInSplit, shellGone } from "./shellActions";
@@ -122,13 +132,14 @@ export function ShellScreen({ sessionCwd }: { sessionCwd: string | null }) {
   }, []);
 
   const labels = shellLabels(shells ?? []);
+  const shownFace = useTerminalFace();
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none" data-terminal-screen="">
-      <PageHeader data-shell-tabs="" className="gap-0 border-b-0 p-0 [[data-sidebar-state=collapsed]_&]:pl-0 max-md:[[data-sidebar-state=expanded]_&]:pl-0">
+      <PageHeader data-shell-tabs="" className={STRIP_HEADER_CLASS}>
         {/* The header's own padding (the sidebar toggle's room on the left, the window controls' on
-            the right) moves into these pieces so the bottom line runs under them (SplitTabs.tsx). */}
-        <div aria-hidden className={cn("h-full shrink-0 pl-(--workspace-gutter-start)", BAR_LINE_CLASS, COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS)} />
+            the right) moves into these pieces, which paint the bar and its line (SplitTabs.tsx). */}
+        <div aria-hidden className={cn("h-full shrink-0 pl-(--workspace-gutter-start)", BAR_PIECE_CLASS, COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS)} />
         <div role="tablist" aria-label="Shell" className="flex h-full w-auto min-w-0 flex-[0_1_auto] overflow-x-auto [scrollbar-width:none]">
           {(shells ?? []).map((s, i) => (
             <ShellTab
@@ -137,6 +148,7 @@ export function ShellScreen({ sessionCwd }: { sessionCwd: string | null }) {
               index={i}
               label={labels.get(s.id) ?? s.command}
               active={s.id === active}
+              face={shownFace}
               onSelect={() => select(s.id)}
               onEnd={() => void end(s.id)}
               onContextMenu={(event) => {
@@ -146,14 +158,14 @@ export function ShellScreen({ sessionCwd }: { sessionCwd: string | null }) {
             />
           ))}
         </div>
-        <div className={cn("flex h-full shrink-0 items-center px-1", BAR_LINE_CLASS)}>
+        <div className={cn(BAR_BUTTONS_CLASS, "px-1", BAR_PIECE_CLASS)}>
           <StripButton label={`New shell (${KEYS.create})`} disabled={creating} onClick={() => void create()}>
             {creating ? <Spinner className="size-3.5" /> : <PlusIcon />}
           </StripButton>
         </div>
         {/* The free space after the buttons: the window's drag area, with the bar's line under it. */}
-        <div aria-hidden className={cn("h-full min-w-0 flex-1", BAR_LINE_CLASS)} />
-        <div className={cn("flex h-full shrink-0 items-center pl-1 pr-[calc(var(--workspace-controls-right)+1px)]", BAR_LINE_CLASS)}>
+        <div aria-hidden className={cn("h-full min-w-0 flex-1", BAR_PIECE_CLASS)} />
+        <div className={cn(BAR_BUTTONS_CLASS, "pl-1 pr-[calc(var(--workspace-controls-right)+1px)]", BAR_PIECE_CLASS)}>
           <StripButton
             label="Shell menu"
             disabled={!active}
@@ -200,6 +212,7 @@ function ShellTab({
   index,
   label,
   active,
+  face,
   onSelect,
   onEnd,
   onContextMenu,
@@ -208,14 +221,19 @@ function ShellTab({
   index: number;
   label: string;
   active: boolean;
+  /** The shown tab's face: the terminal's own colors. */
+  face: TerminalFace;
   onSelect: () => void;
   onEnd: () => void;
   onContextMenu: (event: React.MouseEvent<HTMLElement>) => void;
 }) {
   return (
     <div
+      data-strip-tab=""
       data-active-tab={active}
-      className={cn(TAB_CLASS, "w-44", active ? TAB_STATE_CLASS.active : TAB_STATE_CLASS.idle)}
+      data-tab-face={active ? face.lightness : undefined}
+      style={active ? face.style : undefined}
+      className={cn(TAB_CLASS, active ? TAB_STATE_CLASS.active : TAB_STATE_CLASS.idle)}
       onContextMenu={onContextMenu}
       onAuxClick={(event) => {
         if (event.button === 1) {
@@ -228,6 +246,7 @@ function ShellTab({
         if (event.button === 1) event.preventDefault();
       }}
     >
+      <TabShape />
       <button
         type="button"
         role="tab"
@@ -246,11 +265,7 @@ function ShellTab({
         type="button"
         aria-label={`End shell: ${label}`}
         title="End shell"
-        className={cn(
-          "flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-sm:size-7",
-          // Touch has no hover: the shown tab keeps its close button, the others have none.
-          !active && "opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100 max-sm:hidden",
-        )}
+        className={cn(TAB_CLOSE_CLASS.base, !active && TAB_CLOSE_CLASS.idle)}
         onMouseDown={(event) => event.stopPropagation()}
         onClick={onEnd}
       >
@@ -258,4 +273,32 @@ function ShellTab({
       </button>
     </div>
   );
+}
+
+interface TerminalFace {
+  lightness: "dark" | "light";
+  style: CSSProperties;
+}
+
+/** Relative luminance at or below which a terminal background counts as dark (the default #111 is 0.006). */
+const DARK_FACE_LUMINANCE = 0.18;
+
+/**
+ * The shown shell tab is the terminal under it (index.css `--tab-face`): its background, and its
+ * text and dimmed colors for the tab's name, number and close button, whatever the app's theme
+ * (the default colorset's #111 also in the light theme). `lightness` tells index.css whether the
+ * face stands out from the bar by fill or needs the outline.
+ */
+function useTerminalFace(): TerminalFace {
+  const { colorset } = useTerminalTheme();
+  const t = resolveTerminalTokens(colorset);
+  return {
+    lightness: luminance(t.bg) <= DARK_FACE_LUMINANCE ? "dark" : "light",
+    style: {
+      "--tab-face": t.bg,
+      "--contrast-foreground": t.fg,
+      "--contrast-muted-foreground": t.dim,
+      "--contrast-border": `color-mix(in srgb, ${t.fg} 18%, transparent)`,
+    } as CSSProperties,
+  };
 }

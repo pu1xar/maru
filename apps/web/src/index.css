@@ -181,12 +181,17 @@ html[data-desktop-backdrop="all"] [data-split-view] > [data-page-surface] {
 }
 
 /* The bar across the top of a page (components/PageHeader.tsx: the tab strip over the split view
-   and the shell screen, Settings, the Dashboard; DESIGN.md 6k) is 70% of the 2.75rem top bar at the default sidebar scale (90%), and follows the sidebar's
-   scale: 2.14rem x 0.9 = 1.93rem, 30.8px at the default root size. --sidebar-zoom is set on the
-   sidebar wrapper by App.tsx. The strip's own text, buttons and spacing take the same scale through
-   data-area-zoom. Where the window controls overlay the bar (.wco) it keeps the controls' height. */
+   and the shell screen, Settings, the Dashboard; DESIGN.md 6k) is the sidebar header's 2.75rem top
+   bar at the default sidebar scale (90%), so the two read as one row and the floating toggle and
+   the window controls sit at the same height with the sidebar open or collapsed. It follows the
+   sidebar's scale from there: 44px at the default root size and 90%, 48.9px at 100%. It was 70% of
+   that (30.8px) while the tabs filled it; Chrome's tabs stand a step below the bar's top, which a
+   bar that short left too little body for the text (user request 2026-11-30). --sidebar-zoom is
+   set on the sidebar wrapper by App.tsx. The strip's own text, buttons and spacing take the same
+   scale through data-area-zoom. Where the window controls overlay the bar (.wco) it keeps the
+   controls' height. */
 [data-slot="sidebar-wrapper"] {
-  --page-header-height: calc(2.14rem * var(--sidebar-zoom, 1));
+  --page-header-height: calc(var(--workspace-topbar-height) * var(--sidebar-zoom, 0.9) / 0.9);
 }
 .wco [data-slot="sidebar-wrapper"] {
   --page-header-height: var(--workspace-topbar-height);
@@ -205,6 +210,149 @@ html[data-desktop-backdrop="all"] [data-split-view] > [data-page-surface] {
     height: var(--page-header-height);
     --workspace-titlebar-control-size: min(1.75rem, calc(var(--page-header-height) - 6px));
   }
+}
+
+/* The tabs of the split view's and the shell screen's tab strip (SplitTabs.tsx TAB_CLASS, DESIGN.md
+   6k): Chrome's tabs. The strip's header paints no surface of its own (SplitTabs.tsx STRIP_HEADER_CLASS):
+   every piece of it paints its own share of the bar, so the shown tab can leave a hole in the bar
+   and show exactly what the content under it shows. Over the desktop window backdrop the bar is a
+   see-through wash over the conversation side's one layer, and a wash under the shown tab could not
+   be taken back. A tab draws, on its data attributes:
+   - its share of the bar (--tab-bar, what .bg-sidebar paints there) and of the bar's bottom line, as
+     backgrounds. Neighbours overlap by a foot; the overlap belongs to the left tab, or to the shown
+     tab when it is either one, so no part of the bar is painted twice.
+   - [data-tab-shape], its shape under the content: on the shown (and a dragged) tab the content's
+     own surface (--tab-face), with rounded top corners and outward curved feet that run into the
+     bar's line; on a hovered tab a rounded fill. The shown tab paints the bar only around its shape
+     (the band above it, the strips beside it, inside the feet's curves), never under it.
+   - its outline (--tab-outline): the bar's line color where the face is close to the bar (the
+     light theme's near-white pair, the see-through backdrop, a dark terminal in the dark theme), and
+     the face itself where the face already stands out by fill (Chrome's dark tabs have none).
+   - a short separator in the middle of its overlap with the next tab, hidden next to the shown and
+     the hovered tab.
+   --tab-face is the page background (a split view's panes), the popover while dragged, or what a
+   shell tab's terminal draws (ShellScreen.tsx sets it, with data-tab-face for its lightness).
+   --tab-foot is both how far neighbours overlap (TAB_CLASS's not-first:-ml-2, and the pl-4/pr-3
+   that keep the content off it) and the feet's radius; --tab-top is TAB_CLASS's pt-2, the bar's
+   room above a tab's shape (Chrome's ~8px). Both are spacing steps, so they take the sidebar's scale. */
+[data-strip-tab] {
+  --tab-foot: calc(var(--spacing) * 2);
+  --tab-top: calc(var(--spacing) * 2);
+  --tab-line: var(--contrast-border);
+  --tab-face: var(--background);
+  --tab-outline: var(--tab-line);
+  --tab-bar: var(--sidebar);
+  --tab-span: calc(100% - var(--tab-start, 0px) - var(--tab-end, 0px));
+  background-image: linear-gradient(var(--tab-line), var(--tab-line)), linear-gradient(var(--tab-bar), var(--tab-bar));
+  background-repeat: no-repeat;
+  background-size: var(--tab-span) 1px, var(--tab-span) 100%;
+  background-position: var(--tab-start, 0px) 100%, var(--tab-start, 0px) 0;
+}
+/* The bar's color where .bg-sidebar has its own rule: see-through outside the conversation side,
+   the conversation side's wash inside it (the rules on .bg-sidebar near the top). */
+html[data-desktop-backdrop] [data-strip-tab] {
+  --tab-bar: color-mix(in srgb, var(--sidebar) var(--desktop-backdrop-opacity, 100%), transparent);
+}
+html[data-desktop-backdrop="all"] [data-slot="sidebar-inset"] [data-strip-tab] {
+  --tab-bar: var(--sidebar);
+}
+[data-strip-tab] + [data-strip-tab] {
+  --tab-start: var(--tab-foot);
+}
+[data-strip-tab]:has(+ [data-strip-tab][data-active-tab="true"]) {
+  --tab-end: var(--tab-foot);
+}
+/* The shown tab: the bar above its shape and beside it down to the feet; no line under it. */
+[data-strip-tab][data-active-tab="true"] {
+  --tab-side: calc(var(--tab-foot) - 1px);
+  background-image: linear-gradient(var(--tab-bar), var(--tab-bar)), linear-gradient(var(--tab-bar), var(--tab-bar)),
+    linear-gradient(var(--tab-bar), var(--tab-bar));
+  background-size: 100% var(--tab-top), var(--tab-side) calc(100% - var(--tab-top) - var(--tab-foot)),
+    var(--tab-side) calc(100% - var(--tab-top) - var(--tab-foot));
+  background-position: 0 0, 0 var(--tab-top), 100% var(--tab-top);
+}
+[data-strip-tab][data-dragging] {
+  --tab-face: var(--popover);
+}
+/* Faces that stand out from the bar by fill keep no outline: the page background in the dark theme
+   (the bar is a step lighter), a dark terminal in the light theme, a light one in the dark theme.
+   Over the see-through backdrop the page background is the layer the bar's wash lies on, which only
+   the outline tells apart. */
+.dark [data-strip-tab]:not([data-tab-face]),
+:root:not(.dark) [data-strip-tab][data-tab-face="dark"],
+.dark [data-strip-tab][data-tab-face="light"] {
+  --tab-outline: var(--tab-face);
+}
+html[data-desktop-backdrop="all"].dark [data-strip-tab]:not([data-tab-face]) {
+  --tab-outline: var(--tab-line);
+}
+[data-tab-shape] {
+  display: none;
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+/* The outline stops a foot's height above the bottom; the feet carry it out to the bar's line, and
+   the body under it is the shape's shadow (no side line there, which a see-through tab would show). */
+[data-strip-tab]:is([data-active-tab="true"], [data-dragging]) > [data-tab-shape] {
+  display: block;
+  top: var(--tab-top);
+  bottom: var(--tab-foot);
+  left: calc(var(--tab-foot) - 1px);
+  right: calc(var(--tab-foot) - 1px);
+  border: 1px solid var(--tab-outline);
+  border-bottom: 0;
+  border-radius: var(--tab-foot) var(--tab-foot) 0 0;
+  background: var(--tab-face);
+  box-shadow: 0 var(--tab-foot) 0 0 var(--tab-face);
+}
+[data-strip-tab]:is([data-active-tab="true"], [data-dragging]) > [data-tab-shape]::before,
+[data-strip-tab]:is([data-active-tab="true"], [data-dragging]) > [data-tab-shape]::after {
+  content: "";
+  position: absolute;
+  bottom: calc(-1 * var(--tab-foot));
+  width: var(--tab-foot);
+  height: var(--tab-foot);
+  /* Inside the curve the bar; the ring is the outline; outside it, the tab's face. */
+  --tab-foot-fill: var(--tab-bar) calc(var(--tab-foot) - 1.5px), var(--tab-outline) calc(var(--tab-foot) - 1px),
+    var(--tab-outline) calc(var(--tab-foot) - 0.5px), var(--tab-face) var(--tab-foot);
+}
+[data-strip-tab]:is([data-active-tab="true"], [data-dragging]) > [data-tab-shape]::before {
+  left: calc(-1 * var(--tab-foot));
+  background: radial-gradient(circle at 0 0, var(--tab-foot-fill));
+}
+[data-strip-tab]:is([data-active-tab="true"], [data-dragging]) > [data-tab-shape]::after {
+  right: calc(-1 * var(--tab-foot));
+  background: radial-gradient(circle at 100% 0, var(--tab-foot-fill));
+}
+[data-strip-tab]:not([data-active-tab="true"], [data-dragging]):hover > [data-tab-shape] {
+  display: block;
+  top: calc(var(--tab-top) + var(--spacing) * 0.75);
+  bottom: calc(var(--spacing) * 0.75);
+  left: calc(var(--tab-foot) + var(--spacing) * 0.25);
+  right: calc(var(--tab-foot) + var(--spacing) * 0.25);
+  border-radius: calc(var(--spacing) * 1.5);
+  background: var(--accent);
+}
+/* Over the desktop app's see-through backdrop the accent is an opaque fill that stands out of the
+   material; the hover takes the bar's own tint instead, there a faint foreground wash (above), so a
+   hovered tab is one more layer of it. */
+html[data-desktop-backdrop="all"] [data-strip-tab]:not([data-active-tab="true"], [data-dragging]):hover > [data-tab-shape] {
+  background: var(--sidebar);
+}
+[data-strip-tab]::after {
+  content: "";
+  position: absolute;
+  right: calc(var(--tab-foot) / 2);
+  top: calc(var(--tab-top) + (100% - var(--tab-top)) * 0.28);
+  bottom: calc((100% - var(--tab-top)) * 0.28);
+  width: 1px;
+  background: var(--tab-line);
+  pointer-events: none;
+}
+[data-strip-tab]:is([data-active-tab="true"], [data-dragging], :hover)::after,
+[data-strip-tab]:has(+ [data-strip-tab]:is([data-active-tab="true"], :hover))::after {
+  background: transparent;
 }
 
 .wco {

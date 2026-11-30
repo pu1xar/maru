@@ -35,8 +35,8 @@ maru reads `~/.config/maru/config.json`. Set `MARU_CONFIG` to use another path. 
   6. Login status comes from `claude auth status` and `codex login status`. maru never reads token files or the keychain for it, and never receives a password, token or code
   7. The Android app shows the same list read only. Add, remove and sign in on a computer
 - `claudeBin` is the path of the Claude CLI. Without it, maru uses `claude` from the `PATH`, then `~/.local/bin/claude`
-- `claudeUsage` (default `false`) turns on the Claude usage meters, which read Claude Code's stored OAuth token and send it to Anthropic. Read [Authentication and Anthropic's terms](../README.md#authentication-and-anthropics-terms) before enabling it
-- `codexUsage` (default `false`) turns on the Codex usage meters. maru first asks the Codex app-server (`account/rateLimits/read`). When no app-server answers for that home, it reads the login token that the Codex CLI stored (`<CODEX_HOME>/auth.json`) and sends it to OpenAI's private usage endpoint `https://chatgpt.com/backend-api/wham/usage`, with the Codex CLI's `User-Agent`, and then falls back to the last rate-limit snapshot in a session rollout. Off, none of these run. Read the Codex paragraph of [Authentication and Anthropic's terms](../README.md#authentication-and-anthropics-terms) before enabling it
+- `claudeUsage` (default `false`) turns on the Claude usage meters, which read Claude Code's stored OAuth token and send it to Anthropic. Read [Authentication and Anthropic's terms](anthropic-terms.md) before enabling it
+- `codexUsage` (default `false`) turns on the Codex usage meters. maru first asks the Codex app-server (`account/rateLimits/read`). When no app-server answers for that home, it reads the login token that the Codex CLI stored (`<CODEX_HOME>/auth.json`) and sends it to OpenAI's private usage endpoint `https://chatgpt.com/backend-api/wham/usage`, with the Codex CLI's `User-Agent`, and then falls back to the last rate-limit snapshot in a session rollout. Off, none of these run. Read the Codex paragraph of [Authentication and Anthropic's terms](anthropic-terms.md) before enabling it
 
 ## Environment variables
 

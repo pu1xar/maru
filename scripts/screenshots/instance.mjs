@@ -12,15 +12,53 @@ import { REPO, start, waitFor, httpGetJson } from "../perf/lib.mjs";
 const require = createRequire(path.join(REPO, "apps/server/package.json"));
 const { WebSocketServer } = require("ws");
 
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const standInModel = (value, displayName, description, efforts = EFFORTS) => ({ value, displayName, description, supportsEffort: efforts.length > 0, supportedEffortLevels: efforts });
+
+/** The stand-in CLI's initialize answer: a few slash commands and a model list like the real one. */
+const STAND_IN_INIT = {
+  commands: [
+    ["compact", "Clear conversation history but keep a summary in context"],
+    ["context", "Visualize current context usage"],
+    ["review", "Review a pull request"],
+    ["init", "Initialize a new CLAUDE.md file with codebase documentation"],
+  ].map(([name, description]) => ({ name, description, argumentHint: "" })),
+  agents: [],
+  output_style: "default",
+  available_output_styles: ["default", "Explanatory", "Learning"],
+  models: [
+    { ...standInModel("default", "Default (recommended)", "Opus 5.5"), resolvedModel: "claude-opus-5-5" },
+    standInModel("claude-opus-5-5", "Opus 5.5", "Most capable for complex work"),
+    standInModel("claude-opus-5", "Opus 5", "Previous Opus"),
+    standInModel("claude-sonnet-5", "Sonnet 5", "Fast and capable for everyday tasks"),
+    standInModel("claude-sonnet-4-6", "Sonnet 4.6", "Previous Sonnet"),
+    standInModel("claude-haiku-4-5", "Haiku 4.5", "Fastest for quick answers", []),
+  ],
+  account: { email: "dev@example.com", subscriptionType: "max" },
+};
+
 /** Stand-in `claude` and `codex` executables: only the read-only commands maru asks of them. */
 export function writeFakeBins(binDir) {
   fs.mkdirSync(binDir, { recursive: true });
-  const claude = `#!/bin/sh
-case "$1 $2" in
-  "--version "*) echo "2.1.0 (Claude Code)" ;;
-  "auth status") echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}' ;;
-  *) echo "stand-in claude: $*" >&2; exit 1 ;;
-esac
+  // A probe (the `/` menu and the model picker) starts the CLI in stream-json mode and reads only
+  // its initialize answer, so the stand-in answers that one control request and nothing else.
+  const claude = `#!/usr/bin/env node
+const argv = process.argv.slice(2);
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+if (argv[0] === "--version") { console.log("2.1.0 (Claude Code)"); process.exit(0); }
+if (argv[0] === "auth" && argv[1] === "status") { console.log('{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}'); process.exit(0); }
+if (!argv.includes("stream-json")) { console.error("stand-in claude: " + argv.join(" ")); process.exit(1); }
+const init = ${JSON.stringify(STAND_IN_INIT)};
+let buf = "";
+process.stdin.on("data", (d) => {
+  buf += d;
+  for (let i = buf.indexOf("\\n"); i >= 0; i = buf.indexOf("\\n")) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1);
+    let m; try { m = JSON.parse(line); } catch { continue; }
+    if (m.type === "control_request") out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: m.request?.subtype === "initialize" ? init : {} } });
+  }
+});
+process.stdin.on("end", () => process.exit(0));
 `;
   const codex = `#!/bin/sh
 case "$1 $2" in
